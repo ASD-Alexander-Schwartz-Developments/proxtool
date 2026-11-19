@@ -61,7 +61,7 @@ def tag_rows(seen: Dict[str, tuple], now: float) -> List[Row]:
         if b.flags & P.FLAG_LOG_NEAR_FULL:
             mode += ", log 90 % full"
         age = now - wall
-        rows.append(Row(uid, mode, b.count, f"{b.battery_pct} %", clock, ok, f"{rssi} dBm",
+        rows.append(Row(uid, mode, b.count, f"{P.battery_text(b.battery_pct)} %", clock, ok, f"{rssi} dBm",
                         "now" if age < 3 else f"{age:.0f} s ago"))
     rows.sort(key=lambda r: r.uid)
     return rows

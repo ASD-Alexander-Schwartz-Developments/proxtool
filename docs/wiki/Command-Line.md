@@ -10,8 +10,11 @@
 | `proxtool info TAG` | Firmware, clock offset, settings, log state, counters |
 | `proxtool settime TAG` | Set the tag clock (UTC) |
 | `proxtool getcfg TAG` | All settings |
-| `proxtool setcfg TAG NAME VALUE` | One setting, by name (`silence_gap_s`) or number (`0x0A`) |
+| `proxtool setcfg TAG NAME VALUE` | One setting, by name (`silence_gap_s`) or number (`0x0A`). Switching a tag Off (`prox_mode 0`) needs `--yes` |
 | `proxtool download TAG [-o DIR]` | Download to `DIR/<tag>.csv` |
+| `proxtool calibrate start TAG_A TAG_B` | Calibrate the proximity threshold: mark distances as you place two tags ([Tag Settings](Tag-Settings)) |
+| `proxtool calibrate step SESSION DISTANCE [--note TEXT] [--yes]` | Time one more distance in an existing session: after an interruption, or for remote use |
+| `proxtool calibrate finish [--between-steps]` | Download both tags, restore their settings, print path loss per distance, warnings and suggested thresholds |
 | `proxtool gateway [-o DIR]` | Keep collecting from every tag in range ([Automatic Collection](Automatic-Collection)) |
 | `proxtool update TAG FILE.gbl --yes` | Firmware update |
 | `proxtool release TAG MS --yes` | Pulse the drop-off release output for MS milliseconds |

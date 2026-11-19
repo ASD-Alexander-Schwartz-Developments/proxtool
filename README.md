@@ -193,6 +193,7 @@ re-license proxtool or move code from it into closed products.
 | `proxtool settime ADDR` | Set the tag clock from this PC (UTC) |
 | `proxtool getcfg ADDR` / `setcfg ADDR REG VALUE` | Config registers, by name (`silence_gap_s`) or number (`0x0A`) |
 | `proxtool download ADDR [-o DIR]` | Download the log to `DIR/<address>.csv`; each batch is written to disk before it is acknowledged, so a broken link loses nothing |
+| `proxtool calibrate start TAG_A TAG_B [--plan 0.5,1,2,4]` / `calibrate step` / `calibrate finish` | Measure the path loss between two tags at known distances, to choose the proximity threshold (wiki: Tag Settings) |
 | `proxtool gateway [-o DIR]` | Keep collecting: download and clock every tag that comes in range (see "Two ways to reach the tags") |
 | `proxtool update ADDR FILE.gbl --yes` | Firmware update over Bluetooth (see "Firmware update") |
 | `proxtool --via ncp[:PORT] ...` | Any command through a USB NCP adapter instead of this computer's Bluetooth |

@@ -133,7 +133,22 @@ async def update(address: str, gbl: bytes, progress: Progress, transport=None) -
     await asyncio.sleep(3.0)
     if await t.find([address], 30.0) is None:
         raise RuntimeError("update sent, but the tag was not heard afterwards; check it with Details")
-    async with Tag(address, t) as tag:
-        fw = await tag.firmware()
+    # The restart clears the tag's "clock set" flag and restores the clock from its
+    # last save, so set it again (bench 2026-11-19). The first connection right
+    # after the restart sometimes fails: retry a few times.
+    last: Exception = RuntimeError("no connection")
+    for attempt in range(3):
+        try:
+            async with Tag(address, t) as tag:
+                fw = await tag.firmware()
+                progress("Setting the tag clock", 0.99)
+                await tag.set_time()
+            break
+        except Exception as e:              # link errors differ per transport
+            last = e
+            await asyncio.sleep(2.0)
+    else:
+        raise RuntimeError(f"update sent and the tag restarted, but it did not answer afterwards ({last}); "
+                           "check it with Details and set its clock")
     progress("Done", 1.0)
     return fw

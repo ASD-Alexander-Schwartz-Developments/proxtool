@@ -61,8 +61,9 @@ class Setting:
 
 SETTINGS: List[Setting] = [
     Setting(0x00, "Mode", "", 0, 1, 1,
-            "Logger: beacons, listens for peers and logs encounters. Off: the tag sleeps; "
-            "wake it with the magnet to connect again.",
+            "Logger: beacons, listens for peers and logs encounters. Off: the tag sleeps; to connect "
+            "again, reconnect its battery (or reset it): it then stays connectable for 30 s "
+            "(firmware 02.02.01 or later; earlier firmware cannot be woken).",
             choices={0: "Off", 1: "Logger"}),
     Setting(0x05, "Proximity threshold", "dB", 0, 200, 85,
             "A peer counts as close when the path loss (its TX power minus the received signal) "
@@ -91,7 +92,7 @@ SETTINGS: List[Setting] = [
     Setting(0x0B, "Level-change split", "dB", 0, 60, 0,
             "When the average path loss moves more than this away from the encounter's average "
             "for the hold time, a new record starts there (the animals moved closer or apart). 0 = never "
-            "(default). Choose it from a calibration: about the difference "
+            "(default). Choose it from a calibration (proxtool calibrate): about the difference "
             "between two distances you want told apart. Before firmware 02.01.00 a single jump split."),
     Setting(0x0C, "Level-change hold", "s", 2, 600, 10,
             "How long a level change must last before it splits (and at least 3 beacons). Shorter "

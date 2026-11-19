@@ -12,7 +12,7 @@ may round, e.g. the TX power to a step its radio supports).
 
 | Setting | Default | Range | What it does |
 |---|---|---|---|
-| Mode | Logger | Logger, Off | Off: the tag sleeps and stops logging; wake it with the magnet. |
+| Mode | Logger | Logger, Off | Off: the tag sleeps and stops logging; to connect again, reconnect its battery (or reset it): it stays connectable for 30 s (firmware 02.02.01 or later; earlier firmware cannot be woken once Off). |
 | Proximity threshold | 85 dB | 0–200 dB | A peer is close when the path loss (its TX power minus the received signal) is below this. Higher counts peers further away as close. |
 | Silence time | 30 s | 2–65,535 s | No beacon from a peer for this long ends the encounter. **A per-study choice**, see below. |
 | Maximum encounter length | 900 s | 1–65,535 s | A longer encounter is stored as back-to-back records of this length. |
@@ -31,6 +31,36 @@ The radio schedule decides battery life and how quickly a tag notices its
 neighbours. Listening costs the most battery, so the defaults send often and
 listen little. Change them only for a reason, and measure battery life before
 deploying other values.
+
+## Choosing the proximity threshold
+
+"Close" is decided beacon by beacon from the **path loss**: the TX power the peer
+announces in its beacon minus the signal strength the tag received. A beacon whose
+path loss is below the threshold counts as close; any other is ignored. How many
+dB correspond to how many metres depends on the animals, where the tags sit on
+them and the surroundings, so measure it with the tags of the study:
+
+```
+proxtool calibrate start C0:FF:EE:00:10:01 C0:FF:EE:00:10:02 --plan 0.5,1,2,4,8
+proxtool calibrate finish
+```
+
+1. `start` saves each tag's settings, keeps any records already on it, and sets
+   both to count every beacon and log a record every 10 s.
+2. Put the tags on the animals (or animal models, e.g. 1 L water bottles) and
+   place them at each distance; with `--plan` proxtool asks for each step and
+   times it (150 s each). Without it, type each distance when the tags are in
+   place and Enter alone to end. Time spent moving the tags is left out.
+3. `finish` downloads both tags, restores their settings, and prints for every
+   distance and direction (A hears B, B hears A) the median, 10th and 90th
+   percentile and range of the path loss, plus a suggested threshold for each
+   contact distance and how often farther distances would still count as close.
+   The table is also saved as `calibration/calibration-table.csv`.
+
+Then set the chosen value on every tag of the study: **Settings... → Proximity
+threshold**, or `proxtool setcfg <tag> proximity_threshold_db 70`. Expect a spread
+of 5–10 dB between records at the same distance; the two directions can differ too
+(antenna orientation, body shading).
 
 ## Choosing the silence time
 

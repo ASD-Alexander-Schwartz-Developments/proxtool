@@ -2,7 +2,7 @@
 
 **No tags appear.**
 - Is Bluetooth on (or the USB adapter plugged in and chosen under *Reach tags with*)?
-- Tags in **Off** mode do not advertise: wake them with the magnet.
+- Tags in **Off** mode do not advertise: reconnect its battery (or reset it): it stays connectable for 30 s (firmware 02.02.01 or later; earlier firmware cannot be woken once Off).
 - Range is shorter through walls, bodies and metal. Move closer.
 - With the computer's Bluetooth on Windows, the first scan after a while
   sometimes hears nothing; wait a few seconds.

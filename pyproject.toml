@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "proxtool"
-version = "0.3.0"
+version = "0.4.0"
 description = "ProxTit BLE tags: scan, configure, download, bench test against the peer simulator"
 requires-python = ">=3.9"
 license = { text = "Apache-2.0" }

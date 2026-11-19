@@ -69,7 +69,7 @@ def cmd_scan(a) -> None:
             print(f"{uid}  SIMULATOR v{b.flags}  uptime {b.time} s  scenario t={b.time % max(b.count, 1)}/{b.count} s"
                   f"  boot {b.battery_pct}  late {b.tx_power} %  rssi {rssi}")
         else:
-            print(f"{uid}  {P.MODES.get(b.mode, b.mode):6}  bat {b.battery_pct:3}%  log {b.count:4}  "
+            print(f"{uid}  {P.MODES.get(b.mode, b.mode):6}  bat {P.battery_text(b.battery_pct):>3}%  log {b.count:4}  "
                   f"clock {iso(b.time)}  tx {b.tx_power:+d} dBm  rssi {rssi}  {b.flag_text()}")
 
 
@@ -81,7 +81,7 @@ def cmd_monitor(a) -> None:
             return
         kind = "SIM" if b.is_sim else P.MODES.get(b.mode, b.mode)
         print(f"{time.strftime('%H:%M:%S')} {b.uid} {kind} t={b.time} log={b.count} "
-              f"bat={b.battery_pct}% flags={b.flag_text()} rssi={rssi}", flush=True)
+              f"bat={P.battery_text(b.battery_pct)}% flags={b.flag_text()} rssi={rssi}", flush=True)
 
     asyncio.run(ble.scan(a.seconds, show))
 
@@ -94,7 +94,8 @@ def cmd_info(a) -> None:
             return await t.info()
     i = asyncio.run(run())
     drift = i.time - int(time.time())
-    print(f"tag {i.address}  firmware {i.firmware}")
+    build = i.stats.get("build")
+    print(f"tag {i.address}  firmware {i.firmware}" + (f"  build {build}" if build else ""))
     print(f"clock {iso(i.time)} UTC ({drift:+d} s vs this PC)")
     print(f"log: {i.page.pending} waiting, head seq {i.page.head_seq}, {i.page.overwritten} overwritten (lifetime)")
     print("config:")
@@ -102,6 +103,10 @@ def cmd_info(a) -> None:
         print(f"  {k:24} {v}")
     print("stats:")
     for k, v in i.stats.items():
+        if k == "build":
+            continue
+        if k in ("vbat_mv", "vbat_min_mv") and v == 0:
+            v = "unknown (no plausible reading)"
         print(f"  {k:24} {P.reset_cause_text(v) if k == 'reset_cause' else v}")
 
 
@@ -131,8 +136,17 @@ def cmd_setcfg(a) -> None:
     if reg is None:
         reg = int(a.register, 0)
 
+    off = reg == 0x00 and a.value == 0
+
     async def run():
         async with ble.Tag(a.address) as t:
+            if off:
+                fw = await t.firmware()
+                print(P.OFF_WAKE_TEXT)
+                if not P.fw_at_least(fw, P.OFF_WAKE_FIXED):
+                    print("WARNING: " + P.OFF_WAKE_OLD_TEXT.format(fw=fw or "unknown"))
+                if not a.yes:
+                    raise SystemExit("not switched Off: add --yes to confirm")
             ok = await t.set_cfg(reg, a.value)
             return ok, await t.get_cfg(reg)
     ok, now = asyncio.run(run())
@@ -187,7 +201,7 @@ def cmd_update(a) -> None:
     def prog(stage, frac):
         print(f"\r{stage:<40} {frac * 100:5.1f} %", end="", flush=True)
     fw = asyncio.run(dfu.update(a.address, data, prog))
-    print(f"\nthe tag now reports firmware {fw}")
+    print(f"\nthe tag now reports firmware {fw}; its clock is set from this PC")
 
 
 def cmd_gateway(a) -> None:
@@ -227,6 +241,181 @@ def cmd_gateway(a) -> None:
         asyncio.run(loop())
     except KeyboardInterrupt:
         pass
+
+
+# ---- calibrate ---------------------------------------------------------------------
+
+def _calib_save(path: str, session: dict) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(session, f, indent=1)
+    os.replace(tmp, path)                   # never a half-written session
+
+
+def _calib_load(path: str) -> dict:
+    with open(path) as f:
+        return json.load(f)
+
+
+def _calib_add_step(path: str, session: dict, st) -> None:
+    from . import calibrate as C
+    session["version"] = C.SESSION_VERSION
+    session["steps"] = [C.step_json(x) for x in C.load_steps(session)] + [C.step_json(st)]
+    _calib_save(path, session)
+
+
+def _calib_time_step(path: str, session: dict, distance: float, note: str, step_s: float) -> None:
+    """Time one step and append it to the session at once."""
+    from . import calibrate as C
+    t0 = time.time()
+    print(f"  measuring {distance:g} m{f' ({note})' if note else ''} for {step_s:.0f} s; "
+          f"if this stops, carry on with: proxtool calibrate step {path} <distance>", flush=True)
+    time.sleep(step_s)
+    _calib_add_step(path, session, C.Step(distance, t0, time.time(), note))
+    print("  done")
+
+
+def cmd_calibrate_start(a) -> None:
+    """Set both tags up for calibration, then mark the distances as you go."""
+    from . import calibrate as C
+    from .tag import Tag
+    tags = [t.upper() for t in a.tags]
+    if len(tags) != 2:
+        sys.exit("calibrate start needs exactly two tags")
+    if os.path.exists(a.session) and not a.force:
+        sys.exit(f"{a.session} exists: it holds the tags' own settings. Continue it with "
+                 f"'proxtool calibrate step {a.session} <distance>', finish it with 'proxtool calibrate "
+                 f"finish {a.session}', or start anew with --force (or another --session).")
+    os.makedirs(a.out, exist_ok=True)
+    session = {"version": C.SESSION_VERSION, "tags": {}, "steps": [], "out": a.out}
+
+    for uid in tags:
+        async def prepare():
+            async with Tag(uid) as t:
+                if await t.legacy():
+                    raise SystemExit(f"{uid}: firmware 01.x: update it first (proxtool update)")
+                saved = {str(reg): await t.get_cfg(reg) for reg in C.SAVED_REGS}
+                if saved.get(str(0x05)) == C.WIDE_OPEN_DB:
+                    raise SystemExit(f"{uid}: its proximity threshold is {C.WIDE_OPEN_DB} dB, the calibration value: "
+                                     "it is still in an earlier calibration. Finish that session first, or set "
+                                     "its own settings back by hand.")
+                # Keep what is already on the tag: download it first.
+                n = await t.download(lambda recs: append_csv(os.path.join(a.out, uid.replace(":", "") + "-before.csv"), recs))
+                for reg, val in ((0x05, C.WIDE_OPEN_DB), (0x06, a.record_s), (0x0B, 0)):
+                    if not await t.set_cfg(reg, val):
+                        raise RuntimeError(f"{uid}: setting 0x{reg:02X} refused")
+                await t.set_time()
+                st = await t.stats(0)
+                return n, saved, (await t.page()).time - time.time(), st["boot_count"]
+        n, saved, off, boots = asyncio.run(prepare())
+        session["tags"][uid] = {"saved": saved, "offset": off, "boots": boots}
+        _calib_save(a.session, session)     # saved settings on disk before the next tag
+        print(f"{uid}: {n} earlier record(s) saved to {a.out}; settings kept for later: {saved}")
+
+    print(f"\nBoth tags now log a record every {a.record_s} s with every beacon counted.")
+    print("Put them on the animals (or animal models) the study uses, and keep them still at each distance.")
+    if a.plan:
+        dists = [float(x) for x in a.plan.split(",")]
+        for i, d in enumerate(dists):
+            if a.yes:
+                real, note = d, ""
+                print(f"\nStep {i + 1}/{len(dists)}: {d:g} m")
+            else:
+                ans = input(f"\nStep {i + 1}/{len(dists)}: place the tags {d:g} m apart, then press Enter "
+                            f"(or type the real distance and/or a note, e.g. '3 crossed') > ")
+                real, note = C.parse_step_answer(ans, d)
+            _calib_time_step(a.session, session, real, note, a.step_s)
+    else:
+        print("\nType the distance in metres (and a note if you like, e.g. '1.5 crossed') and press Enter")
+        print("once the tags are in place. Type the next one when you have moved them (the time in")
+        print("between is left out), or press Enter alone to end. Each step should last 2 minutes or more.")
+        cur = None
+        while True:
+            txt = input("distance (m) [note] > ").strip()
+            now = time.time()
+            if cur is not None:
+                _calib_add_step(a.session, session, C.Step(cur, cur_t, now, cur_note))
+                print(f"  {cur:g} m: {now - cur_t:.0f} s recorded")
+            if not txt:
+                break
+            first, _, rest = txt.partition(" ")
+            try:
+                cur, cur_note, cur_t = float(first.replace(",", ".")), rest.strip(), time.time()
+            except ValueError:
+                print("  a number of metres first, e.g. 1.5")
+                cur = None
+    print(f"\nMore steps later: proxtool calibrate step {a.session} <distance> [--note ...]")
+    print(f"When you are done: proxtool calibrate finish {a.session}")
+
+
+def cmd_calibrate_step(a) -> None:
+    """One more timed step in an existing session (after an interruption, or
+    remotely). The tags are not touched: they keep logging as calibration set them."""
+    session = _calib_load(a.session)
+    if not session.get("tags"):
+        sys.exit(f"{a.session}: no tags in this session; run calibrate start first")
+    if not a.yes:
+        input(f"place the tags {a.distance:g} m apart, then press Enter ")
+    _calib_time_step(a.session, session, a.distance, a.note or "", a.step_s)
+
+
+def cmd_calibrate_finish(a) -> None:
+    from . import calibrate as C
+    from .tag import Tag
+    session = _calib_load(a.session)
+    out = session["out"]
+    steps = C.load_steps(session)
+    if not steps:
+        sys.exit("no distances were recorded in this session")
+    data = {}
+    for uid, meta in session["tags"].items():
+        path = os.path.join(out, uid.replace(":", "") + "-calibration.csv")
+
+        async def finish():
+            async with Tag(uid) as t:
+                n = await t.download(lambda recs: append_csv(path, recs))
+                for reg, val in meta["saved"].items():
+                    await t.set_cfg(int(reg), val)
+                back = {reg: await t.get_cfg(int(reg)) for reg in meta["saved"]}
+                return n, back
+        n, back = asyncio.run(finish())
+        bad = {r: v for r, v in back.items() if v != meta["saved"][r]}
+        print(f"{uid}: {n} record(s) -> {path}; "
+              + ("its own settings are restored" if not bad else f"SETTINGS NOT RESTORED: {bad} vs {meta['saved']}"))
+        data[uid] = (read_csv(path) if os.path.exists(path) else [], meta["offset"])
+
+    if a.between_steps:
+        steps = C.extend_to_next(steps, time.time())
+        print("using every record between the step marks (--between-steps)")
+    rows = C.analyse(data, steps)
+    print()
+    print(C.table_text(rows))
+    table = os.path.join(out, "calibration-table.csv")
+    with open(table, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["distance_m", "direction", "records", "median_db", "p10_db", "p90_db", "min_db", "max_db"])
+        for r in rows:
+            w.writerow([r.distance_m, r.direction, r.n] + ["" if v is None else round(v, 1) for v in
+                        (r.median_db, r.p10_db, r.p90_db, r.min_db, r.max_db)])
+    print(f"\ntable -> {table}")
+    warn = C.warnings(rows)
+    if warn:
+        print("\nCHECK BEFORE USING THESE NUMBERS:")
+        for w_ in warn:
+            print("  " + w_)
+    print()
+    for c in sorted({st.distance_m for st in steps}):
+        sg = C.suggest(rows, c)
+        if sg:
+            far = ", ".join(f"{d:g} m: {v * 100:.0f} %" for d, v in sg["farther_counted_close"].items()) or "none measured"
+            print(f"contact = {c:g} m or closer -> proximity threshold about {sg['threshold_db']} dB "
+                  f"(farther distances still counted close: {far})")
+            for w_ in C.threshold_warnings(sg):
+                print("  WARNING: " + w_)
+    print("\nPath loss = the peer's announced TX power minus the received signal, averaged per record;"
+          " 'A hears B' is what tag A logged of tag B. Orientation changes it as much as distance does:"
+          " calibrate with the tags worn as in the study. Set the chosen value on every tag of the study:"
+          " proxtool setcfg <tag> proximity_threshold_db <dB>")
 
 
 # ---- bench ---------------------------------------------------------------------
@@ -414,6 +603,7 @@ def main(argv=None) -> None:
     s.add_argument("address")
     s.add_argument("register", help="e.g. silence_gap_s or 0x0A")
     s.add_argument("value", type=lambda v: int(v, 0))
+    s.add_argument("--yes", action="store_true", help="confirm switching a tag Off (prox_mode 0)")
     s.set_defaults(fn=cmd_setcfg)
 
     s = sub.add_parser("download", help="download the log to <out>/<address>.csv and remove it from the tag")
@@ -440,6 +630,30 @@ def main(argv=None) -> None:
     s.add_argument("--yes", action="store_true")
     s.set_defaults(fn=cmd_release)
 
+    c = sub.add_parser("calibrate", help="measure path loss between two tags at known distances "
+                       "(to choose the proximity threshold)").add_subparsers(dest="ccmd", required=True)
+    s = c.add_parser("start", help="set two tags up, then mark each distance as you place them")
+    s.add_argument("tags", nargs=2, help="the two tag addresses")
+    s.add_argument("-s", "--session", default="calibration_session.json")
+    s.add_argument("-o", "--out", default="calibration")
+    s.add_argument("--record-s", type=int, default=10, help="record length while calibrating (s)")
+    s.add_argument("--plan", help="distances in metres, e.g. 0.5,1,2,4,8: prompts each step and times it")
+    s.add_argument("--step-s", type=float, default=150, help="time per distance with --plan (s)")
+    s.add_argument("--yes", action="store_true", help="with --plan: no prompts, the steps follow one another")
+    s.add_argument("--force", action="store_true", help="replace an existing session file")
+    s.set_defaults(fn=cmd_calibrate_start)
+    s = c.add_parser("step", help="time one more distance in an existing session (resume, or remote use)")
+    s.add_argument("session")
+    s.add_argument("distance", type=float, help="the real distance (m)")
+    s.add_argument("--note", help="orientation, height, surface ...")
+    s.add_argument("--step-s", type=float, default=150, help="time at this distance (s)")
+    s.add_argument("--yes", action="store_true", help="start timing at once, no prompt")
+    s.set_defaults(fn=cmd_calibrate_step)
+    s = c.add_parser("finish", help="download both tags, restore their settings, print the table")
+    s.add_argument("session", nargs="?", default="calibration_session.json")
+    s.add_argument("--between-steps", action="store_true",
+                   help="use every record between the step marks, not only the timed part")
+    s.set_defaults(fn=cmd_calibrate_finish)
 
     b = sub.add_parser("bench", help="bench test against the peer simulator").add_subparsers(dest="bcmd", required=True)
     s = b.add_parser("start", help="find the simulator, configure and clock the tags, write a session file")

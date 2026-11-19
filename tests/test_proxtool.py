@@ -8,7 +8,7 @@ import struct
 import unittest
 
 from proxtool import protocol as P
-from proxtool import dfu, model, scenario, settings, verify
+from proxtool import calibrate, dfu, model, ncp, scenario, settings, verify
 
 PEERSIM_C = os.path.join(os.path.dirname(__file__), "..", "..", "..", "Proxtit", "peersim.c")
 PEERSIM_H = os.path.join(os.path.dirname(__file__), "..", "..", "..", "Proxtit", "peersim.h")
@@ -430,6 +430,121 @@ class Dfu(unittest.TestCase):
         self.assertEqual(b"".join(dfu.chunks(data, 244)), data)
         self.assertEqual(dfu.address_plus_one("C0:FF:EE:12:34:56"), "C0:FF:EE:12:34:57")
         self.assertEqual(dfu.address_plus_one("C0:FF:EE:12:34:FF"), "C0:FF:EE:12:35:00")
+
+
+class Calibrate(unittest.TestCase):
+    A, B = "C0:FF:EE:00:00:0A", "C0:FF:EE:00:00:0B"
+    T0 = 1_800_000_000
+
+    def logs(self):
+        """Each tag logs a 10 s record of the other every 10 s: 1 m for 150 s
+        (loss 52..58 dB), a 30 s move, then 4 m for 150 s (loss 68..74 dB)."""
+        def recs(peer, seq0):
+            out, seq = [], seq0
+            for k, (t, loss) in enumerate([(self.T0 + i * 10, 52 + (i % 7)) for i in range(15)] +
+                                          [(self.T0 + 180 + i * 10, 68 + (i % 7)) for i in range(15)]):
+                out.append(P.parse_record(seq, record_bytes(t, 10, P.uid_bytes(peer), -1 - loss, -1)))
+                seq += 1
+            return out
+        return {self.A: (recs(self.B, 0), 0.0), self.B: (recs(self.A, 100), 2.0)}
+
+    def steps(self):
+        return [calibrate.Step(1.0, self.T0, self.T0 + 150), calibrate.Step(4.0, self.T0 + 180, self.T0 + 330)]
+
+    def test_table(self):
+        rows = calibrate.analyse(self.logs(), self.steps())
+        self.assertEqual(len(rows), 4)                                       # 2 steps x 2 directions
+        a1 = next(r for r in rows if r.distance_m == 1.0 and r.direction.startswith(self.A))
+        self.assertEqual(a1.direction, f"{self.A} hears {self.B}")
+        self.assertEqual(a1.n, 13)                                           # starts +10..+130 s: 10 s trimmed at each end
+        self.assertTrue(52 <= a1.min_db and a1.max_db <= 58)
+        b4 = next(r for r in rows if r.distance_m == 4.0 and r.direction.startswith(self.B))
+        self.assertLess(b4.n, 14)                                            # B's clock is 2 s ahead
+        self.assertTrue(68 <= b4.median_db <= 74)
+
+    def test_suggest(self):
+        rows = calibrate.analyse(self.logs(), self.steps())
+        sg = calibrate.suggest(rows, 1.0)
+        self.assertTrue(58 <= sg["threshold_db"] <= 59)
+        self.assertEqual(sg["farther_counted_close"][4.0], 0.0)              # 4 m never counted close
+        self.assertIsNone(calibrate.suggest(rows, 0.1))
+
+
+class CalibrateSession(unittest.TestCase):
+    """2026-11-19 bench study: resumable sessions (T3), notes and real distances (T4),
+    warnings (T5)."""
+
+    def test_v1_and_v2_steps(self):
+        v1 = {"steps": [[0.5, 10.0, 160.0]]}
+        st = calibrate.load_steps(v1)
+        self.assertEqual((st[0].distance_m, st[0].start, st[0].end, st[0].note), (0.5, 10.0, 160.0, ""))
+        v2 = {"steps": [calibrate.step_json(calibrate.Step(3.0, 1.0, 2.0, "crossed"))]}
+        self.assertEqual(calibrate.load_steps(v2)[0].note, "crossed")
+
+    def test_step_answer(self):
+        self.assertEqual(calibrate.parse_step_answer("", 4.0), (4.0, ""))
+        self.assertEqual(calibrate.parse_step_answer("3", 4.0), (3.0, ""))
+        self.assertEqual(calibrate.parse_step_answer("3,5 crossed, 1 m high", 4.0), (3.5, "crossed, 1 m high"))
+        self.assertEqual(calibrate.parse_step_answer("crossed", 4.0), (4.0, "crossed"))
+
+    def test_extend_to_next(self):
+        st = [calibrate.Step(1.0, 100, 250), calibrate.Step(2.0, 400, 550)]
+        ext = calibrate.extend_to_next(st, 700)
+        self.assertEqual([(x.start, x.end) for x in ext], [(100, 400), (400, 700)])
+
+    def rows(self, meds):
+        return [calibrate.Row(d, "A hears B", 10, m, m - 1, m + 1, m - 2, m + 2) for d, m in meds]
+
+    def test_not_monotonic(self):
+        # the study's table: 2 m read 79 dB, 3 m 73-74 dB
+        w = calibrate.warnings(self.rows([(0.5, 46), (1.0, 56), (2.0, 79), (3.0, 73.5)]))
+        self.assertEqual(len(w), 1)
+        self.assertIn("NOT MONOTONIC", w[0])
+        self.assertIn("3 m", w[0])
+        self.assertEqual(calibrate.warnings(self.rows([(0.5, 46), (1.0, 56), (3.0, 74)])), [])
+
+    def test_spread_and_missing(self):
+        rows = [calibrate.Row(1.0, "A hears B", 10, 60, 52, 66, 50, 70),
+                calibrate.Row(1.0, "B hears A", 0, None, None, None, None, None)]
+        w = calibrate.warnings(rows)
+        self.assertTrue(any("WIDE SPREAD" in x for x in w))
+        self.assertTrue(any("NO RECORDS" in x for x in w))
+
+    def test_threshold_warning(self):
+        sg = {"threshold_db": 81, "contact_m": 2.0, "farther_counted_close": {3.0: 1.0}}
+        self.assertEqual(len(calibrate.threshold_warnings(sg)), 1)
+        sg["farther_counted_close"] = {3.0: 0.1}
+        self.assertEqual(calibrate.threshold_warnings(sg), [])
+
+
+class Ncp(unittest.TestCase):
+    """T1: a definition of the adapter's own major version, or a clear refusal."""
+
+    def test_exact_major(self):
+        self.assertTrue(ncp.xapi_for(9).endswith("sl_bt-9.0.0.xapi"))
+        self.assertTrue(ncp.xapi_for(11).endswith("sl_bt-11.0.1.xapi"))
+        self.assertIsNone(ncp.xapi_for(12))
+        if 10 not in ncp.XAPIS:
+            self.assertIsNone(ncp.xapi_for(10))     # was 9.x: reads worked, every write refused
+        self.assertIn("10.1.1", ncp.unsupported_stack_message("10.1.1"))
+
+
+class Firmware02_02_01(unittest.TestCase):
+    def test_build_id(self):
+        reply = bytes([0x94, 2]) + struct.pack("<IIIB", 1, 2, 3, 1) + struct.pack("<IB", 0x92a119f, 1) + bytes(8)
+        self.assertEqual(P.parse_stats(reply)["build"], "92a119f (modified)")
+        old = bytes([0x94, 2]) + struct.pack("<IIIB", 1, 2, 3, 1) + bytes(13)
+        self.assertEqual(P.parse_stats(old)["build"], "unknown")
+
+    def test_battery_unknown(self):
+        self.assertEqual(P.battery_text(0xFF), "?")
+        self.assertEqual(P.battery_text(80), "80")
+
+    def test_off_warning_versions(self):
+        self.assertFalse(P.fw_at_least("02.02.00", P.OFF_WAKE_FIXED))
+        self.assertTrue(P.fw_at_least("02.02.01", P.OFF_WAKE_FIXED))
+        self.assertTrue(P.fw_at_least("02.10.00", P.OFF_WAKE_FIXED))
+        self.assertFalse(P.fw_at_least("?", P.OFF_WAKE_FIXED))
 
 
 if __name__ == "__main__":

@@ -33,15 +33,41 @@ from . import protocol as P
 log = logging.getLogger("proxtool.ncp")
 
 API_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "api")
-XAPIS = {9: os.path.join(API_DIR, "sl_bt-9.0.0.xapi"),       # Simplicity SDK 2024.12 (stack 9.x)
-         11: os.path.join(API_DIR, "sl_bt-11.0.1.xapi")}     # Simplicity SDK 2025.12 (stack 11.x)
 XAPI_OVERRIDE = os.environ.get("PROXTOOL_XAPI")
 
 
-def xapi_for(major: int) -> str:
-    """The bundled definition for a stack major version: the newest one not newer."""
-    fit = [m for m in XAPIS if m <= major]
-    return XAPIS[max(fit)] if fit else XAPIS[min(XAPIS)]
+def _bundled_xapis() -> Dict[int, str]:
+    """The shipped definitions by stack major version: api/sl_bt-<major>.<minor>.<patch>.xapi
+    (the newest file of a major wins)."""
+    found: Dict[int, tuple] = {}
+    for name in os.listdir(API_DIR):
+        if not (name.startswith("sl_bt-") and name.endswith(".xapi")):
+            continue
+        try:
+            ver = tuple(int(x) for x in name[len("sl_bt-"):-len(".xapi")].split("."))
+        except ValueError:
+            continue
+        if ver[0] not in found or ver > found[ver[0]][0]:
+            found[ver[0]] = (ver, os.path.join(API_DIR, name))
+    return {major: path for major, (_, path) in found.items()}
+
+
+XAPIS = _bundled_xapis()
+
+
+def xapi_for(major: int) -> Optional[str]:
+    """The bundled definition for a stack major version, or None. Commands are
+    renumbered between majors, so a definition of another major can read but
+    not write (bench 2026-11-19: a 10.x adapter with the 9.x file refused every
+    GATT write with 0xF)."""
+    return XAPIS.get(major)
+
+
+def unsupported_stack_message(version: str) -> str:
+    have = ", ".join(f"{m}.x" for m in sorted(XAPIS))
+    return (f"the NCP adapter runs Bluetooth stack {version}; this proxtool has API definitions for "
+            f"stacks {have} only. Flash the adapter with a supported NCP image, or point PROXTOOL_XAPI "
+            f"at the sl_bt.xapi of the adapter's stack version.")
 
 
 def _tolerate_unknown_events(bgapi) -> None:
@@ -321,12 +347,18 @@ class NcpTransport(L.Transport):
                         break
                 if evt is not None:
                     break
-            if evt is not None and not XAPI_OVERRIDE and xapi_for(evt.major) != self.xapi:
-                # Booted: now talk with the definition that matches its stack.
-                self.lib.close()
-                self.xapi = xapi_for(evt.major)
-                self.lib = self._new_lib()
-                self.lib.open()
+            if evt is not None and not XAPI_OVERRIDE:
+                match = xapi_for(evt.major)
+                if match is None:
+                    self.lib.close()
+                    self.loop = None
+                    raise SystemExit(unsupported_stack_message(f"{evt.major}.{evt.minor}.{evt.patch}"))
+                if match != self.xapi:
+                    # Booted: now talk with the definition that matches its stack.
+                    self.lib.close()
+                    self.xapi = match
+                    self.lib = self._new_lib()
+                    self.lib.open()
         if evt is None:
             self.loop = None
             raise SystemExit(f"no answer from the NCP adapter on {self.port} (is it running the "

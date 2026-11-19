@@ -73,6 +73,25 @@ MODES = {0: "off", 1: "logger", 2: "modem"}
 FLAG_TIME_SET = 0x01
 FLAG_LOG_NEAR_FULL = 0x02
 FLAG_LOW_BATTERY = 0x04
+BATTERY_UNKNOWN = 0xFF          # beacon battery level: no plausible reading (firmware 02.02.01)
+
+# Off mode. The tag has no magnet sensor: from firmware 02.02.01 an Off tag wakes
+# when its battery is reconnected (or it is reset) and stays connectable for 30 s.
+# Earlier firmware cannot be woken at all once Off (only a debug probe recovers it).
+OFF_WAKE_FIXED = "02.02.01"
+OFF_WAKE_TEXT = ("Mode Off: the tag stops logging and sleeps. To connect again, disconnect and reconnect "
+                 "its battery (or reset it): it then stays connectable for 30 s.")
+OFF_WAKE_OLD_TEXT = ("This tag runs firmware {fw}: once Off it cannot be woken again, not even by reconnecting "
+                     "the battery; only a debug probe (chip erase and reflash) recovers it. Update it to "
+                     "02.02.01 or later first.")
+
+
+def fw_at_least(fw: str, want: str) -> bool:
+    """'MM.mm.pp' firmware strings compared as numbers; an unreadable one counts as older."""
+    try:
+        return tuple(int(x) for x in fw.strip().split(".")) >= tuple(int(x) for x in want.split("."))
+    except ValueError:
+        return False
 
 # Marker records: peer FF:FF:FF:FF:FF:<type>, rssi 127.
 MARKER_RSSI = 127
@@ -248,7 +267,22 @@ def parse_stats(reply: bytes) -> dict:
     page = reply[1]
     fmt, names = STATS_FIELDS[page]
     vals = struct.unpack_from(fmt, reply, 2)
-    return dict(zip(names, vals))
+    out = dict(zip(names, vals))
+    if page == 2 and len(reply) >= 2 + 18:
+        # 02.02.01: build id (short commit hash) and flags; earlier firmware sends zeros.
+        build, flags = struct.unpack_from("<IB", reply, 2 + 13)
+        out["build"] = build_text(build, flags)
+    return out
+
+
+def build_text(build: int, flags: int) -> str:
+    if build == 0:
+        return "unknown"
+    return f"{build:07x}" + (" (modified)" if flags & 1 else "")
+
+
+def battery_text(pct: int) -> str:
+    return "?" if pct == BATTERY_UNKNOWN else f"{pct}"
 
 
 def reg_value(reg: int, raw: int) -> int:

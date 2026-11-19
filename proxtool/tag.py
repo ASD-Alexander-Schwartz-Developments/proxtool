@@ -183,6 +183,10 @@ class Tag:
         if not await self.legacy():
             for pg in (0, 1):
                 info.stats.update(await self.stats(pg))
+            try:
+                info.stats["build"] = (await self.stats(2)).get("build", "unknown")
+            except Exception:                 # firmware without page 2
+                pass
         return info
 
     # -- download --
