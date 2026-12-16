@@ -231,6 +231,8 @@ def cmd_upgrade(a) -> None:
           "clock set from this PC")
     if res.settings_kept:
         print("settings: kept")
+    elif res.settings_note:
+        print(f"WARNING: {res.settings_note}. Check the tag's settings with `proxtool getcfg {a.address}`.")
     else:
         print("WARNING: these settings are not what they were before the update:")
         for reg, (was, now) in sorted(res.changed.items()):

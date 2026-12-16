@@ -175,6 +175,35 @@ class UpgradeTests(unittest.TestCase):
         files = os.listdir(self.out)
         self.assertEqual(len(self.csv_rows(os.path.join(self.out, files[0]))), 4)
 
+    def test_upgrade_unreachable_tag_is_an_upgrade_error(self):
+        w = World()
+        w.connect_failures = 1                           # the first connection fails
+        with self.assertRaises(upgrade.UpgradeError) as cm:
+            self.run_upgrade(w)
+        self.assertIn("nothing was changed", str(cm.exception))
+        self.assertEqual(w.calls, [])
+
+    def test_upgrade_legacy_scan_failure_is_an_upgrade_error(self):
+        class Broken(FakeTransport):
+            async def scan(self, seconds, on_beacon=None):
+                raise L.LinkError("radio gone")
+        w = World(fw="01.02.28", pending=0)
+        with self.assertRaises(upgrade.UpgradeError):
+            self.run_upgrade(w, transport=Broken())
+        self.assertEqual(w.calls, ["info"])
+
+    def test_upgrade_snapshot_failure_does_not_stop_the_update(self):
+        w = World()
+
+        async def bad_cfg(self_, reg):
+            raise L.LinkError("no answer")
+        with mock.patch.object(FakeTag, "get_cfg", bad_cfg):
+            res = self.run_upgrade(w)
+        self.assertEqual(w.calls.count("update"), 1)
+        self.assertFalse(res.settings_kept)
+        self.assertTrue(res.settings_note.startswith("settings not checked: "))
+        self.assertEqual(res.records, 10)
+
     def test_upgrade_refuses_older_gbl(self):
         w = World(fw="02.03.00")
         with self.assertRaises(upgrade.UpgradeError):
@@ -292,7 +321,7 @@ class UpgradeCli(unittest.TestCase):
         code, out, err = self.run_cli(w, "--yes")
         self.assertEqual(code, 2)
         self.assertNotIn("update", w.calls)
-        self.assertIn("7", out + err)
+        self.assertIn("7 of 10", out + err)
 
     def test_upgrade_cli_without_yes_prints_plan_and_exits_1(self):
         w = World()
@@ -300,6 +329,16 @@ class UpgradeCli(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(w.calls, [])
         self.assertIn("02.03.00", out + err)
+
+    def test_upgrade_cli_warns_when_settings_not_checked(self):
+        w = World()
+
+        async def bad_cfg(self_, reg):
+            raise L.LinkError("no answer")
+        with mock.patch.object(FakeTag, "get_cfg", bad_cfg):
+            code, out, err = self.run_cli(w, "--yes")
+        self.assertEqual(code, 0)
+        self.assertIn("settings not checked", out)
 
     def test_upgrade_cli_success_exits_0(self):
         w = World()

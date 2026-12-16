@@ -55,6 +55,7 @@ class UpgradeResult:
     fw_after: str
     settings_kept: bool
     changed: Dict[int, Tuple[int, int]] = field(default_factory=dict)   # reg -> (before, after), unexpected only
+    settings_note: str = ""             # set when the settings could not be compared: "settings not checked: ..."
 
 
 async def _snapshot(tag: Tag) -> Dict[int, int]:
@@ -104,31 +105,37 @@ async def upgrade(address: str, gbl: bytes, out_dir: str, transport=None,
     if want is None or parse_version(want) is None:
         raise UpgradeError("the firmware file does not say which version it holds; nothing was changed")
 
-    # 2. What the tag runs now.
-    async with Tag(address, transport) as tag:
-        fw_before = await tag.firmware()
-        have = parse_version(fw_before)
-        if have is None:
-            raise UpgradeError(f"cannot read the tag's firmware version ({fw_before}); nothing was changed")
-        if parse_version(want) <= have:
-            raise UpgradeError(f"the file holds firmware {want}, the tag already runs {fw_before}; nothing was changed")
-        legacy = await tag.legacy()
-        await tag.info()
-    progress(f"tag {address}: firmware {fw_before}, update to {want}")
-
+    # 2. What the tag runs now. Any failure to reach it is a refusal: nothing was changed.
     expected: Optional[int] = None
-    if legacy:
-        # 01.x has no way to ask for the count over a connection: read it from the beacon.
-        expected = await _legacy_count(transport or L.current(), address)
-        if expected is None:
-            raise UpgradeError("cannot tell how many records the tag holds (its beacon was not heard); "
-                               "nothing was changed. Move closer and try again")
+    try:
+        async with Tag(address, transport) as tag:
+            fw_before = await tag.firmware()
+            have = parse_version(fw_before)
+            if have is None:
+                raise UpgradeError(f"cannot read the tag's firmware version ({fw_before}); nothing was changed")
+            if parse_version(want) <= have:
+                raise UpgradeError(f"the file holds firmware {want}, the tag already runs {fw_before}; "
+                                   "nothing was changed")
+            legacy = await tag.legacy()
+            await tag.info()
+        progress(f"tag {address}: firmware {fw_before}, update to {want}")
+        if legacy:
+            # 01.x has no way to ask for the count over a connection: read it from the beacon.
+            expected = await _legacy_count(transport or L.current(), address)
+    except UpgradeError:
+        raise
+    except Exception as e:
+        raise UpgradeError(f"could not reach the tag ({e}); nothing was changed. Move closer and try again")
+    if legacy and expected is None:
+        raise UpgradeError("cannot tell how many records the tag holds (its beacon was not heard); "
+                           "nothing was changed. Move closer and try again")
 
     # 3. Download everything, to a file that is kept whatever happens next.
     os.makedirs(out_dir, exist_ok=True)
     csv_path = os.path.join(out_dir, _csv_name(address))
     append_csv(csv_path, [])                # the file exists, with its header, even for an empty log
     written = 0
+    snapshot_error = ""
 
     def sink(recs):
         nonlocal written
@@ -141,15 +148,19 @@ async def upgrade(address: str, gbl: bytes, out_dir: str, transport=None,
                 expected = (await tag.page()).pending
             progress(f"downloading {expected} record(s) to {csv_path}")
             await tag.download(sink, ack=True, expected=expected)
-            # 5. Settings before the update.
-            regs_before = await _snapshot(tag)
+            # 5. Settings before the update. A failure here must not stop the update:
+            # the download is complete and the records are safe.
+            try:
+                regs_before: Optional[Dict[int, int]] = await _snapshot(tag)
+            except Exception as e:
+                regs_before, snapshot_error = None, str(e) or type(e).__name__
     except Exception as e:                  # link dropped, tag out of range, refused ack ...
         raise UpgradeError(f"the download stopped after {written} of {expected} record(s): {e}. "
                            f"The tag was not updated. What was read is kept in {csv_path}")
 
     # 4. At least the reported count must be saved (a tag keeps logging during the download).
     if written < expected:
-        raise UpgradeError(f"read {written} record(s) but the tag reported {expected}. "
+        raise UpgradeError(f"only {written} of {expected} record(s) were read. "
                            f"The tag was not updated. What was read is kept in {csv_path}")
     progress(f"{written} record(s) saved; updating the firmware")
 
@@ -174,7 +185,7 @@ async def upgrade(address: str, gbl: bytes, out_dir: str, transport=None,
     # 7. Reach the tag again (retry), read version and settings; set the clock only
     # if dfu.update did not get to it.
     deadline = time.monotonic() + RECONNECT_S
-    fw_after, regs_after, last = "?", {}, update_error
+    fw_after, regs_after, last = "?", {}, update_error      # regs_after None: snapshot failed
     while True:
         try:
             async with Tag(address, transport) as tag:
@@ -182,7 +193,10 @@ async def upgrade(address: str, gbl: bytes, out_dir: str, transport=None,
                 if not clock_set and fw_after != "?" and parse_version(fw_after) == parse_version(want):
                     await tag.set_time()
                     clock_set = True
-                regs_after = await _snapshot(tag)
+                try:
+                    regs_after = await _snapshot(tag)
+                except Exception as e:      # the version is what matters here: do not retry the connection
+                    regs_after, snapshot_error = None, snapshot_error or str(e) or type(e).__name__
             break
         except Exception as e:
             last = e
@@ -200,6 +214,10 @@ async def upgrade(address: str, gbl: bytes, out_dir: str, transport=None,
                            + f". Your records are saved in {csv_path}")
 
     # 9. Settings.
+    if regs_before is None or regs_after is None:
+        note = f"settings not checked: {snapshot_error}"
+        progress(f"firmware {fw_after}")
+        return UpgradeResult(csv_path, written, fw_before, fw_after, False, {}, note)
     changed = compare_settings(regs_before, regs_after, have[0] < 2)
     progress(f"firmware {fw_after}, clock set" if clock_set else f"firmware {fw_after}")
     return UpgradeResult(csv_path, written, fw_before, fw_after, not changed, changed)
