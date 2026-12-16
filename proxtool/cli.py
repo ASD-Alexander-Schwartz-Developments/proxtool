@@ -205,6 +205,38 @@ def cmd_update(a) -> None:
     print(f"\nthe tag now reports firmware {fw}; its clock is set from this PC")
 
 
+def cmd_upgrade(a) -> None:
+    """Download everything, check the count, update, set the clock, check version and settings.
+    Exit 0 done, 1 not confirmed (plan only), 2 the upgrade stopped (see the message)."""
+    from . import dfu, protocol as P, upgrade as U
+    with open(a.file, "rb") as f:
+        data = f.read()
+    try:
+        info = dfu.check_gbl(data)
+    except ValueError as e:
+        sys.exit(f"{a.file}: {e}")
+    print(f"upgrade {a.address} to firmware {info.version or 'version unknown'} ({a.file}):")
+    print(f"  1. download every record to a CSV in {os.path.abspath(a.out)} and check the count")
+    print("  2. update the firmware over Bluetooth (stops here if the count is wrong)")
+    print("  3. set the clock, check the version and the settings")
+    if not a.yes:
+        print("Nothing was done. Repeat with --yes to start.")
+        sys.exit(1)
+    try:
+        res = asyncio.run(U.upgrade(a.address, data, a.out))
+    except U.UpgradeError as e:
+        print(f"UPGRADE STOPPED: {e}", file=sys.stderr)
+        sys.exit(2)
+    print(f"done: {res.records} record(s) in {res.csv_path}; firmware {res.fw_before} -> {res.fw_after}; "
+          "clock set from this PC")
+    if res.settings_kept:
+        print("settings: kept")
+    else:
+        print("WARNING: these settings are not what they were before the update:")
+        for reg, (was, now) in sorted(res.changed.items()):
+            print(f"  {P.REGS.get(reg, hex(reg))}: {was} -> {now}")
+
+
 def cmd_gateway(a) -> None:
     """Unattended collection, as the earlier NCP downloader did: keep scanning;
     every tag in range with records waiting or a wrong clock gets its clock set
@@ -624,6 +656,13 @@ def main(argv=None) -> None:
     s.add_argument("file", help="firmware update file (.gbl)")
     s.add_argument("--yes", action="store_true")
     s.set_defaults(fn=cmd_update)
+
+    s = sub.add_parser("upgrade", help="download one tag, update its firmware, set the clock, check (needs --yes)")
+    s.add_argument("address")
+    s.add_argument("file", help="firmware update file (.gbl)")
+    s.add_argument("-o", "--out", default="downloads", help="folder for the before-upgrade CSV")
+    s.add_argument("--yes", action="store_true")
+    s.set_defaults(fn=cmd_upgrade)
 
     s = sub.add_parser("release", help="pulse the drop-off output (needs --yes)")
     s.add_argument("address")

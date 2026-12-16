@@ -17,6 +17,7 @@
 | `proxtool calibrate finish [--between-steps]` | Download both tags, restore their settings, print path loss per distance, warnings and suggested thresholds |
 | `proxtool gateway [-o DIR]` | Keep collecting from every tag in range ([Automatic Collection](Automatic-Collection)) |
 | `proxtool update TAG FILE.gbl --yes` | Firmware update |
+| `proxtool upgrade TAG FILE.gbl [-o DIR] --yes` | Download one tag, check the count, update, set the clock, check version and settings ([Upgrade from the old downloader](Upgrade-from-the-old-downloader)) |
 | `proxtool release TAG MS --yes` | Pulse the drop-off release output for MS milliseconds |
 | `proxtool gui` | Open the window |
 

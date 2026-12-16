@@ -39,6 +39,7 @@ or unclear, please [open an issue](https://github.com/ASD-Alexander-Schwartz-Dev
 | Set the tag clocks | [Clock](Clock) |
 | Change tag settings, choose a silence time for my species | [Tag Settings](Tag-Settings) |
 | Update the tag firmware | [Firmware Updates](Firmware-Updates) |
+| Move from the old downloader to proxtool and firmware 02.03.00 | [Upgrade from the old downloader](Upgrade-from-the-old-downloader) |
 | Use tags that still run firmware 01.02.x | [Older Firmware](Older-Firmware) |
 | Script it | [Command Line](Command-Line) |
 | Set up Linux | [Linux Setup](Linux-Setup) |

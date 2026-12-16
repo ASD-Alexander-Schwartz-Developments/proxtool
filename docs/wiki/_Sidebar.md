@@ -11,6 +11,7 @@
 - [Clock](Clock)
 - [Tag Settings](Tag-Settings)
 - [Firmware Updates](Firmware-Updates)
+- [Upgrade from the old downloader](Upgrade-from-the-old-downloader)
 - [Older Firmware](Older-Firmware)
 
 **Reference**
