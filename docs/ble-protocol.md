@@ -46,7 +46,8 @@ commands use it).
 
 | cmd | Name | Request `data` | Reply `data` |
 |-----|------|----------------|--------------|
-| 0x08 | **RELEASE** | `u16 width_ms` (1–65535) | echoes `u16 width_ms`; `rcmd|0x80` = pulse started. **Not authenticated.** |
+| 0x08 | **RELEASE** | `u16 width_ms` (1–65535), `u16 nonce` (from ARM_RELEASE) | echoes `u16 width_ms`; `rcmd|0x80` = pulse started. From 02.03.00 a 2-byte request is refused. **Not authenticated**: the nonce only stops a stray or replayed write. |
+| 0x16 | **ARM_RELEASE** | — | `u16 nonce` (little-endian, never 0); `rcmd|0x80`. Valid for 10 s and for one RELEASE; a RELEASE with a wrong nonce also uses it up. 02.03.00 and later |
 | 0x09 | GETTIME | — | `sdate_time_t` (current tag time) |
 | 0x0A | SETTIME | `sdate_time_t` | — `rcmd|0x80` only if the date was valid and set |
 | 0x10 | SETCFG | `u16 reg, u16 value` | validated, applied live + persisted; `rcmd|0x80` on valid. **Not authenticated.** |
@@ -66,7 +67,7 @@ rejected as listed. GETCFG returns what the tag actually uses.
 
 | reg | Name | Unit | Default | Range / notes |
 |---|---|---|---|---|
-| 0x00 | mode | | 1 | 0 off (sleeps; wake with a magnet), 1 logger, 2 modem (add-on only) |
+| 0x00 | mode | | 1 | 1 logger (0 off was removed and 2 modem is refused from 02.03.00; a stored 2 becomes 1) |
 | 0x01 | beacon_interval | ms | 100 | 100–40000 |
 | 0x02 | beacon_duration | ×100 ms | 1 | 0–100; 0 = one advertising event per beacon; ≥ interval = continuous advertising |
 | 0x03 | tx_power | **0.1 dBm, signed** | −10 | −500…+60; the tag stores the nearest power its radio supports |
@@ -148,6 +149,8 @@ The log also holds marker records: `addr` = `<type>, FF, FF, FF, FF, FF` (shown
 | 0x03 | POWEROFF | clock | reason: 1 mode Off, 2 low battery, 3 host SLEEP | 0 |
 | 0x04 | START | clock | previous mode | 1 if the clock was set since boot |
 | 0x05 | SETTINGS | clock | number of settings the tag changed at start | 1 = first start after an update from firmware 01.x (factory radio schedule moved to the 02.x defaults), 0 = invalid values put back to defaults (02.00.02 and later) |
+| 0x06 | RELEASE | clock | width of the pulse (ms) | source: 1 BLE, 2 I2C (02.03.00 and later) |
+| 0x07 | NO HOST | clock | 30 (s): no I2C transaction reached the tag after power-on, so it fell back to standalone logging | 0 (02.03.00 and later) |
 | 0xFE | UNREADABLE | 0 | 0 | 0 — served in place of a record the flash could not read, so the download and the sequence go on; acknowledge it like any record |
 
 **Re-dating after a reset.** The clock restarts from the last saved time (saved
@@ -159,7 +162,11 @@ step (`new − old`): add it to the records between that BOOT and that TIMESET.
 ## Release trigger
 
 **RELEASE** drives the release-circuit pin **REL (PD01)** HIGH for `width_ms`
-milliseconds, then back LOW. REL is driven LOW at boot and is forced LOW before
+milliseconds, then back LOW. From firmware 02.03.00 the host first sends
+**ARM_RELEASE** (0x16) and puts the returned nonce in RELEASE (0x08): the nonce
+is valid for 10 s and for one RELEASE. proxtool does this by itself and sends the
+old 2-byte RELEASE to firmware before 02.03.00. Each pulse adds a RELEASE marker
+to the log. REL is driven LOW at boot and is forced LOW before
 the tag enters EM4, so the trigger cannot latch on. The command is rejected
 (`rcmd = 0x08`, no `0x80`) when `width_ms` is 0 or a previous pulse is still
 running. Any BLE central can send it: authentication is still open.

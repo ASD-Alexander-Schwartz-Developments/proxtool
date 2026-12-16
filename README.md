@@ -203,7 +203,7 @@ re-license proxtool or move code from it into closed products.
 | `proxtool pair-check A.csv ADDR_A B.csv ADDR_B` | Two real tags: did each log the other at the same times |
 
 CSV columns: `seq, start_unix, start_utc, duration_s, peer, rssi, tx_power, type,
-detail`. `type` is `marker` for BOOT / TIMESET / POWEROFF / START records (see
+detail`. `type` is `marker` for BOOT / TIMESET / POWEROFF / START / SETTINGS / RELEASE / NO HOST records (see
 [docs/ble-protocol.md](docs/ble-protocol.md)). A record downloaded twice (an ack
 that never reached the tag) has the same `seq`; readers keep one.
 

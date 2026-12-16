@@ -10,7 +10,7 @@
 | `proxtool info TAG` | Firmware, clock offset, settings, log state, counters |
 | `proxtool settime TAG` | Set the tag clock (UTC) |
 | `proxtool getcfg TAG` | All settings |
-| `proxtool setcfg TAG NAME VALUE` | One setting, by name (`silence_gap_s`) or number (`0x0A`). Switching a tag Off (`prox_mode 0`) needs `--yes` |
+| `proxtool setcfg TAG NAME VALUE` | One setting, by name (`silence_gap_s`) or number (`0x0A`). Off (`prox_mode 0`) cannot be set over Bluetooth on firmware 02.03.00 and later; on older firmware it needs `--yes` |
 | `proxtool download TAG [-o DIR]` | Download to `DIR/<tag>.csv` |
 | `proxtool calibrate start TAG_A TAG_B` | Calibrate the proximity threshold: mark distances as you place two tags ([Tag Settings](Tag-Settings)) |
 | `proxtool calibrate step SESSION DISTANCE [--note TEXT] [--yes]` | Time one more distance in an existing session: after an interruption, or for remote use |

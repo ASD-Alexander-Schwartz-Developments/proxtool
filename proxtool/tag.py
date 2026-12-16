@@ -236,5 +236,15 @@ class Tag:
         return total
 
     async def release(self, width_ms: int) -> bool:
-        r = await self.command(P.CMD_RELEASE, struct.pack("<H", width_ms))
+        """Pulse the release output. Firmware from ARM_RELEASE_FW on needs an ARM
+        first (the tag answers with a one-time nonce valid for 10 s); older firmware
+        takes the plain 2-byte RELEASE."""
+        if P.fw_at_least(await self.firmware(), P.ARM_RELEASE_FW):
+            r = await self.command(P.CMD_ARM_RELEASE)
+            if not P.reply_ok(r, P.CMD_ARM_RELEASE) or len(r) < 3:
+                return False
+            nonce = struct.unpack_from("<H", r, 1)[0]
+            r = await self.command(P.CMD_RELEASE, P.release_payload(width_ms, nonce))
+        else:
+            r = await self.command(P.CMD_RELEASE, struct.pack("<H", width_ms))
         return P.reply_ok(r, P.CMD_RELEASE)

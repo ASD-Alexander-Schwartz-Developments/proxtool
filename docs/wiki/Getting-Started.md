@@ -17,7 +17,7 @@ On Linux, see [Linux Setup](Linux-Setup) first.
 1. Switch on the computer's Bluetooth, or plug in the USB adapter
    (see [Reaching Tags](Reaching-Tags)).
 2. Start **ProxTit Tags**. Tags in range appear within a few seconds. A tag in
-   **Off** mode does not advertise: reconnect its battery (or reset it): it stays connectable for 30 s (firmware 02.02.01 or later; earlier firmware cannot be woken once Off).
+   standby does not advertise. On a Vesper the tag sleeps while the Vesper is not logging.
 3. Press **Change...** and choose the folder for the downloads. It is remembered.
 4. Select tags and press **Download**, **Set clock** or **Settings...**. Ctrl-click
    or Shift-click selects several.

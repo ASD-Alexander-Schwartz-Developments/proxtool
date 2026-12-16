@@ -141,10 +141,7 @@ def cmd_setcfg(a) -> None:
     async def run():
         async with ble.Tag(a.address) as t:
             if off:
-                fw = await t.firmware()
-                print(P.OFF_WAKE_TEXT)
-                if not P.fw_at_least(fw, P.OFF_WAKE_FIXED):
-                    print("WARNING: " + P.OFF_WAKE_OLD_TEXT.format(fw=fw or "unknown"))
+                print(P.STANDBY_TEXT)
                 if not a.yes:
                     raise SystemExit("not switched Off: add --yes to confirm")
             ok = await t.set_cfg(reg, a.value)
@@ -185,7 +182,7 @@ def cmd_release(a) -> None:
     async def run():
         async with ble.Tag(a.address) as t:
             return await t.release(a.ms)
-    print("pulse started" if asyncio.run(run()) else "REFUSED (0 ms or a pulse running)")
+    print("pulse started" if asyncio.run(run()) else "REFUSED (0 ms, a pulse running, or no ARM)")
 
 
 def cmd_update(a) -> None:

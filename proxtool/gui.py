@@ -146,8 +146,7 @@ class Radio:
 def _err(e: Exception) -> str:
     msg = str(e) or type(e).__name__
     if type(e).__name__ in ("TimeoutError", "BleakDeviceNotFoundError"):
-        msg += (" (is the tag in range and awake? A tag in Off mode is reachable for 30 s after its "
-                "battery is reconnected)")
+        msg += (" (is the tag in range and awake?)")
     return msg
 
 
@@ -710,8 +709,7 @@ class SettingsDialog:
             return
         msg = f"Write the settings to {len(self.addresses)} tag(s)?"
         if wanted.get(0x00) == 0 and self.current.get(0x00) != 0:
-            msg += ("\n\n" + P.OFF_WAKE_TEXT + "\n\nWARNING: on firmware older than 02.02.01 a tag "
-                    "cannot be woken again once Off; only a debug probe recovers it. Update such tags first.")
+            msg += "\n\n" + P.STANDBY_TEXT
         if not messagebox.askyesno("Settings", msg, parent=self.win):
             return
         self.win.destroy()

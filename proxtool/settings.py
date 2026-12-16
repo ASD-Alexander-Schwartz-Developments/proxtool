@@ -12,6 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
+from . import protocol as P
+
 
 @dataclass(frozen=True)
 class Setting:
@@ -61,9 +63,7 @@ class Setting:
 
 SETTINGS: List[Setting] = [
     Setting(0x00, "Mode", "", 0, 1, 1,
-            "Logger: beacons, listens for peers and logs encounters. Off: the tag sleeps; to connect "
-            "again, reconnect its battery (or reset it): it then stays connectable for 30 s "
-            "(firmware 02.02.01 or later; earlier firmware cannot be woken).",
+            "Logger: beacons, listens for peers and logs encounters. " + P.STANDBY_TEXT,
             choices={0: "Off", 1: "Logger"}),
     Setting(0x05, "Proximity threshold", "dB", 0, 200, 85,
             "A peer counts as close when the path loss (its TX power minus the received signal) "

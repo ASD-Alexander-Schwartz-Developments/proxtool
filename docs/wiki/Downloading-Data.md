@@ -45,6 +45,8 @@ One line per record, with a header line:
 | START | Logging started (mode changed to logger). |
 | SETTINGS | At start the tag changed settings by itself: values out of range went back to defaults, or, on the first start after an update from firmware 01.x, the old factory radio schedule moved to the current defaults. `detail` gives the number. Check the settings. |
 | POWEROFF | The tag switched off (mode Off, low battery, host request). |
+| RELEASE | The release output was pulsed; `detail` gives the width and the source (BLE or I2C). |
+| NO HOST | The tag saw no host on its I2C connection for 30 s after power-on and went on logging by itself. |
 | UNREADABLE | A record the tag's memory could not read; a placeholder so the download goes on. |
 
 How encounters are formed (proximity threshold, silence time, maximum length) is

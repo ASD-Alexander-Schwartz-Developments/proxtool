@@ -1,13 +1,16 @@
 # Copyright 2026 A.S.D - Alexander Schwartz Developments
 # SPDX-License-Identifier: Apache-2.0
 """proxtool unit tests (no radio): python -m unittest discover -s tests"""
+import asyncio
 import os
 import pathlib
 import re
 import struct
 import unittest
 
+from proxtool import link as L
 from proxtool import protocol as P
+from proxtool import tag
 from proxtool import calibrate, dfu, model, ncp, scenario, settings, verify
 
 PEERSIM_C = os.path.join(os.path.dirname(__file__), "..", "..", "..", "Proxtit", "peersim.c")
@@ -540,11 +543,83 @@ class Firmware02_02_01(unittest.TestCase):
         self.assertEqual(P.battery_text(0xFF), "?")
         self.assertEqual(P.battery_text(80), "80")
 
-    def test_off_warning_versions(self):
-        self.assertFalse(P.fw_at_least("02.02.00", P.OFF_WAKE_FIXED))
-        self.assertTrue(P.fw_at_least("02.02.01", P.OFF_WAKE_FIXED))
-        self.assertTrue(P.fw_at_least("02.10.00", P.OFF_WAKE_FIXED))
-        self.assertFalse(P.fw_at_least("?", P.OFF_WAKE_FIXED))
+    def test_standby_text_replaces_off_wake(self):
+        self.assertFalse(hasattr(P, "OFF_WAKE_FIXED"))
+        self.assertIn("Off cannot be set over Bluetooth", P.STANDBY_TEXT)
+
+
+class FakeLink(L.Link):
+    """Answers the firmware read and the control point; records every write."""
+
+    def __init__(self, fw, replies):
+        self.fw = fw
+        self.replies = list(replies)
+        self.writes = []
+
+    async def read(self, uuid):
+        if uuid == P.FW_REV_UUID:
+            return self.fw.encode()
+        return self.replies.pop(0)
+
+    async def write(self, uuid, data, response=True):
+        if uuid == P.DATACP_UUID:
+            self.writes.append(bytes(data))
+
+    async def close(self):
+        pass
+
+
+class FakeTransport(L.Transport):
+    def __init__(self, link):
+        self.link = link
+
+    async def connect(self, address, timeout=20.0):
+        return self.link
+
+
+def run_release(fw, replies, width=500):
+    link = FakeLink(fw, replies)
+
+    async def go():
+        async with tag.Tag("AA:BB:CC:DD:EE:FF", FakeTransport(link)) as t:
+            return await t.release(width)
+    ok = asyncio.run(go())
+    return ok, [w.rstrip(b"\x00") for w in link.writes]
+
+
+def marker_record(typ, dur, tx):
+    return P.parse_record(0, record_bytes(1700000000, dur, bytes([0xFF] * 5 + [typ])[::-1], 127, tx))
+
+
+class Release(unittest.TestCase):
+    def test_release_payload(self):
+        self.assertEqual(P.release_payload(500, 0xBEEF), bytes([0xF4, 0x01, 0xEF, 0xBE]))
+
+    def test_release_arms_on_new_fw(self):
+        ok, writes = run_release("02.03.00", [bytes([0x96, 0xEF, 0xBE]), bytes([0x88, 0xF4, 0x01])])
+        self.assertTrue(ok)
+        self.assertEqual(writes, [bytes([0x16]), bytes([0x08, 0xF4, 0x01, 0xEF, 0xBE])])
+
+    def test_release_old_fw_no_arm(self):
+        ok, writes = run_release("02.02.01", [bytes([0x88, 0xF4, 0x01])])
+        self.assertTrue(ok)
+        self.assertEqual(writes, [bytes([0x08, 0xF4, 0x01])])
+
+    def test_release_arm_refused(self):
+        ok, writes = run_release("02.03.00", [bytes([0x16])])
+        self.assertFalse(ok)
+        self.assertEqual(writes, [bytes([0x16])])
+
+    def test_release_refused_by_tag(self):
+        ok, _ = run_release("02.03.00", [bytes([0x96, 1, 0]), bytes([0x08])])
+        self.assertFalse(ok)
+
+    def test_marker_names(self):
+        self.assertEqual(marker_record(6, 500, 1).marker, "RELEASE")
+        self.assertEqual(marker_record(7, 30, 0).marker, "NO HOST")
+        self.assertEqual(marker_record(6, 500, 1).describe(), "RELEASE 500 ms via BLE")
+        self.assertEqual(marker_record(6, 500, 2).describe(), "RELEASE 500 ms via I2C")
+        self.assertEqual(marker_record(7, 30, 0).describe(), "NO HOST (no host seen for 30 s)")
 
 
 if __name__ == "__main__":

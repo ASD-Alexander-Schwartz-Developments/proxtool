@@ -31,6 +31,7 @@ CMD_GETPAGE = 0x12
 CMD_LOGACK = 0x13
 CMD_GETSTATS = 0x14
 CMD_SETTIME_UNIX = 0x15
+CMD_ARM_RELEASE = 0x16
 CP_LEN = 28                     # u8 cmd + u8 data[27]
 
 # Config registers (u16 each), README "Config registers".
@@ -75,15 +76,16 @@ FLAG_LOG_NEAR_FULL = 0x02
 FLAG_LOW_BATTERY = 0x04
 BATTERY_UNKNOWN = 0xFF          # beacon battery level: no plausible reading (firmware 02.02.01)
 
-# Off mode. The tag has no magnet sensor: from firmware 02.02.01 an Off tag wakes
-# when its battery is reconnected (or it is reset) and stays connectable for 30 s.
-# Earlier firmware cannot be woken at all once Off (only a debug probe recovers it).
-OFF_WAKE_FIXED = "02.02.01"
-OFF_WAKE_TEXT = ("Mode Off: the tag stops logging and sleeps. To connect again, disconnect and reconnect "
-                 "its battery (or reset it): it then stays connectable for 30 s.")
-OFF_WAKE_OLD_TEXT = ("This tag runs firmware {fw}: once Off it cannot be woken again, not even by reconnecting "
-                     "the battery; only a debug probe (chip erase and reflash) recovers it. Update it to "
-                     "02.02.01 or later first.")
+# Mode Off is not set over Bluetooth any more (firmware 02.03.00 refuses it).
+STANDBY_TEXT = ("On a Vesper the tag sleeps while the Vesper is not logging. "
+                "Off cannot be set over Bluetooth.")
+
+# RELEASE needs an ARM first from this firmware on (nonce, 10 s window).
+ARM_RELEASE_FW = "02.03.00"
+
+
+def release_payload(width_ms: int, nonce: int) -> bytes:
+    return struct.pack("<HH", width_ms, nonce)
 
 
 def fw_at_least(fw: str, want: str) -> bool:
@@ -95,8 +97,9 @@ def fw_at_least(fw: str, want: str) -> bool:
 
 # Marker records: peer FF:FF:FF:FF:FF:<type>, rssi 127.
 MARKER_RSSI = 127
-MARKERS = {1: "BOOT", 2: "TIMESET", 3: "POWEROFF", 4: "START", 5: "SETTINGS", 0xFE: "UNREADABLE"}
+MARKERS = {1: "BOOT", 2: "TIMESET", 3: "POWEROFF", 4: "START", 5: "SETTINGS", 6: "RELEASE", 7: "NO HOST", 0xFE: "UNREADABLE"}
 POWEROFF_REASONS = {1: "mode Off", 2: "low battery", 3: "host sleep"}
+RELEASE_SOURCES = {1: "BLE", 2: "I2C"}
 
 # EFR32BG22 EMU->RSTCAUSE bits (BOOT marker, GETSTATS reset_cause).
 RESET_CAUSES = {0: "power-on", 1: "pin", 2: "EM4 wake", 3: "watchdog", 5: "lockup",
@@ -200,6 +203,10 @@ class Record:
             return f"POWEROFF {POWEROFF_REASONS.get(self.duration, self.duration)}"
         if m == "START":
             return f"START logging (was {MODES.get(self.duration, self.duration)}, clock set: {bool(self.tx_power)})"
+        if m == "RELEASE":
+            return f"RELEASE {self.duration} ms via {RELEASE_SOURCES.get(self.tx_power, self.tx_power)}"
+        if m == "NO HOST":
+            return f"NO HOST (no host seen for {self.duration} s)"
         if m == "SETTINGS":
             why = "first start after an update from firmware 01.x" if self.tx_power else "invalid values"
             return f"SETTINGS {self.duration} setting(s) changed at start ({why})"
