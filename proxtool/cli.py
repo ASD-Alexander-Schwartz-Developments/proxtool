@@ -140,10 +140,14 @@ def cmd_setcfg(a) -> None:
 
     async def run():
         async with ble.Tag(a.address) as t:
-            if off:
-                print(P.STANDBY_TEXT)
-                if not a.yes:
-                    raise SystemExit("not switched Off: add --yes to confirm")
+            if reg == 0x00 and a.value != 1:
+                fw = await t.firmware()
+                if P.fw_at_least(fw, P.NO_OFF_FW):
+                    raise SystemExit(f"prox_mode {a.value} {P.NO_MODE_TEXT}")
+                if off:
+                    print(P.off_text(fw))
+                    if not a.yes:
+                        raise SystemExit("not switched Off: add --yes to confirm")
             ok = await t.set_cfg(reg, a.value)
             return ok, await t.get_cfg(reg)
     ok, now = asyncio.run(run())
@@ -600,7 +604,7 @@ def main(argv=None) -> None:
     s.add_argument("address")
     s.add_argument("register", help="e.g. silence_gap_s or 0x0A")
     s.add_argument("value", type=lambda v: int(v, 0))
-    s.add_argument("--yes", action="store_true", help="confirm switching a tag Off (prox_mode 0)")
+    s.add_argument("--yes", action="store_true", help="confirm switching a tag Off (prox_mode 0; firmware before 02.03.00)")
     s.set_defaults(fn=cmd_setcfg)
 
     s = sub.add_parser("download", help="download the log to <out>/<address>.csv and remove it from the tag")

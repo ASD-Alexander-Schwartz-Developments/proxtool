@@ -29,6 +29,15 @@ from . import settings as S
 from .cli import append_csv, csv_path, iso
 
 TITLE = "ProxTit Tags"
+RELEASE_DEFAULT_MS = 500
+
+
+def release_confirm_ok(address: str, typed: str) -> bool:
+    """True when `typed` is the last 4 hex characters of the tag address (case and
+    colons ignored): the user has to read the address before the release fires."""
+    want = address.replace(":", "").strip().lower()[-4:]
+    got = typed.replace(":", "").strip().lower()
+    return len(want) == 4 and got == want
 
 
 # ---- Bluetooth thread -------------------------------------------------------------
@@ -254,6 +263,7 @@ class App:
             ttk.Button(btns, text="Set clock", command=self._set_clock),
             ttk.Button(btns, text="Settings...", command=self._settings),
             ttk.Button(btns, text="Details...", command=self._details),
+            ttk.Button(btns, text="Release...", command=self._release),
             ttk.Button(btns, text="Update firmware...", command=self._update_firmware),
         ]
         for b in self.buttons:
@@ -480,6 +490,29 @@ class App:
             return step
         self._queue([step_for(a) for a in sel])
 
+    # -- release --
+    def _release(self) -> None:
+        sel = self._selected()
+        if not sel:
+            return
+        if len(sel) > 1:
+            messagebox.showinfo(TITLE, "Select one tag to release.")
+            return
+        ReleaseDialog(self, sel[0])
+
+    def fire_release(self, address: str, width_ms: int) -> None:
+        self._set_busy(True, f"Releasing {address}...")
+
+        def done(ok, err):
+            self._set_busy(False)
+            if err:
+                self.log(f"{address}: release failed: {err}", error=True)
+            elif ok:
+                self.log(f"{address}: release fired ({width_ms} ms)")
+            else:
+                self.log(f"{address}: release REFUSED by the tag", error=True)
+        self.radio.run_on_tag(address, lambda t: t.release(width_ms), done)
+
     # -- details --
     def _details(self) -> None:
         sel = self._selected()
@@ -587,7 +620,7 @@ class App:
         async def read(t):
             if await t.legacy():
                 return await t.firmware()
-            return {s.reg: await t.get_cfg(s.reg) for s in S.SETTINGS}
+            return {s.reg: await t.get_cfg(s.reg) for s in S.SETTINGS}, await t.firmware()
 
         def done(cur, err):
             self._set_busy(False)
@@ -599,7 +632,7 @@ class App:
                                     "firmware 02.00 and are not changed here; update its firmware first "
                                     "(Download still works).")
                 return
-            SettingsDialog(self, sel, cur)
+            SettingsDialog(self, sel, cur[0], cur[1])
         self.radio.run_on_tag(first, read, done)
 
     def write_settings(self, addresses: List[str], wanted: Dict[int, int], current: Dict[int, int]) -> None:
@@ -636,9 +669,58 @@ class App:
         self._queue([step_for(a) for a in addresses])
 
 
+class ReleaseDialog:
+    """Pulse width and a typed confirmation (the last 4 characters of the tag address)."""
+
+    def __init__(self, app: App, address: str):
+        self.app, self.address = app, address
+        w = self.win = tk.Toplevel(app.root)
+        w.title(f"Release: {address}")
+        w.transient(app.root)
+        frm = ttk.Frame(w, padding=10)
+        frm.pack(fill="both", expand=True)
+        ttk.Label(frm, text=f"Fire the release output of tag {address}.", wraplength=app.px(420),
+                  justify="left").pack(anchor="w")
+        row = ttk.Frame(frm)
+        row.pack(fill="x", pady=(8, 0))
+        ttk.Label(row, text="Pulse width (ms)", width=18).pack(side="left")
+        self.width = tk.StringVar(value=str(RELEASE_DEFAULT_MS))
+        ttk.Entry(row, textvariable=self.width, width=10).pack(side="left")
+        row = ttk.Frame(frm)
+        row.pack(fill="x", pady=(8, 0))
+        ttk.Label(row, text="Type the last 4 characters of the address to confirm:",
+                  wraplength=app.px(420), justify="left").pack(anchor="w")
+        self.typed = tk.StringVar()
+        self.typed.trace_add("write", lambda *_: self._check())
+        ttk.Entry(row, textvariable=self.typed, width=10).pack(anchor="w", pady=(4, 0))
+        bar = ttk.Frame(frm)
+        bar.pack(fill="x", pady=(10, 0))
+        self.fire = ttk.Button(bar, text="Fire", command=self._fire)
+        self.fire.pack(side="right")
+        ttk.Button(bar, text="Cancel", command=w.destroy).pack(side="right", padx=6)
+        self._check()
+
+    def _check(self) -> None:
+        self.fire.state(["!disabled"] if release_confirm_ok(self.address, self.typed.get()) else ["disabled"])
+
+    def _fire(self) -> None:
+        if not release_confirm_ok(self.address, self.typed.get()):
+            return
+        try:
+            width = int(self.width.get().strip())
+            if not 1 <= width <= 65535:
+                raise ValueError
+        except ValueError:
+            messagebox.showerror("Release", "The pulse width must be a whole number of ms, 1 to 65535.",
+                                 parent=self.win)
+            return
+        self.win.destroy()
+        self.app.fire_release(self.address, width)
+
+
 class SettingsDialog:
-    def __init__(self, app: App, addresses: List[str], current: Dict[int, int]):
-        self.app, self.addresses, self.current = app, addresses, current
+    def __init__(self, app: App, addresses: List[str], current: Dict[int, int], fw: str = ""):
+        self.app, self.addresses, self.current, self.fw = app, addresses, current, fw
         w = self.win = tk.Toplevel(app.root)
         who = addresses[0] if len(addresses) == 1 else f"{len(addresses)} tags"
         w.title(f"Settings: {who}")
@@ -658,7 +740,7 @@ class SettingsDialog:
         holder = ttk.Frame(frm)                 # keeps the place of the hidden frame
         holder.pack(fill="x")
         self.adv_frame = ttk.LabelFrame(holder, text="Radio schedule (detection vs battery)", padding=8)
-        self.shown = [s for s in S.SETTINGS if not s.missing(current.get(s.reg))]
+        self.shown = [s for s in S.settings_for(fw) if not s.missing(current.get(s.reg))]
         for s in self.shown:
             self._row(self.adv_frame if s.advanced else basic, s)
         ttk.Label(frm, text="Use the same settings on every tag of a study.", foreground="#555").pack(anchor="w", pady=(4, 0))
@@ -709,7 +791,7 @@ class SettingsDialog:
             return
         msg = f"Write the settings to {len(self.addresses)} tag(s)?"
         if wanted.get(0x00) == 0 and self.current.get(0x00) != 0:
-            msg += "\n\n" + P.STANDBY_TEXT
+            msg += "\n\n" + P.off_text(self.fw)
         if not messagebox.askyesno("Settings", msg, parent=self.win):
             return
         self.win.destroy()

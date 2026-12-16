@@ -16,8 +16,8 @@ Needs `pip install pybgapi` (Silicon Labs, zlib licence). BGAPI renumbers
 commands and events between major stack versions (e.g. 11.x moved GATT write and
 characteristic-value), so proxtool ships the definition of one major version
 (stack 11), from Silicon Labs' zlib-licensed pybgapi-examples
-(api/sl_bt-<version>.xapi), and asks the adapter which stack it runs. PROXTOOL_XAPI names a
-definition file to use instead.
+(api/sl_bt-<version>.xapi), and asks the adapter which stack it runs.
+PROXTOOL_XAPI names a definition file to use instead.
 """
 from __future__ import annotations
 
@@ -58,8 +58,7 @@ XAPIS = _bundled_xapis()
 def xapi_for(major: int) -> Optional[str]:
     """The bundled definition for a stack major version, or None. Commands are
     renumbered between majors, so a definition of another major can read but
-    not write (bench 2026-11-19: a 10.x adapter with the 9.x file refused every
-    GATT write with 0xF)."""
+    not write."""
     return XAPIS.get(major)
 
 

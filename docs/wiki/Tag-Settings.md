@@ -12,7 +12,7 @@ may round, e.g. the TX power to a step its radio supports).
 
 | Setting | Default | Range | What it does |
 |---|---|---|---|
-| Mode | Logger | Logger | On a Vesper the tag sleeps while the Vesper is not logging. Off cannot be set over Bluetooth. |
+| Mode | Logger | Logger (firmware 02.03.00 and later); Logger, Off (earlier) | On a Vesper the tag sleeps while the Vesper is not logging. **Off** exists only for firmware before 02.03.00: the tag sleeps and stops logging; to connect again, reconnect its battery (or reset it): it stays connectable for 30 s (firmware 02.02.01 or later; earlier firmware cannot be woken once Off). From 02.03.00 the tag is always a logger and Off cannot be set. |
 | Proximity threshold | 85 dB | 0–200 dB | A peer is close when the path loss (its TX power minus the received signal) is below this. Higher counts peers further away as close. |
 | Silence time | 30 s | 2–65,535 s | No beacon from a peer for this long ends the encounter. **A per-study choice**, see below. |
 | Maximum encounter length | 900 s | 1–65,535 s | A longer encounter is stored as back-to-back records of this length. |

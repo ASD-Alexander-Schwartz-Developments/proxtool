@@ -9,7 +9,7 @@ Proxtit/proxtit_types.h and params.c (02.00.01).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Dict, List, Optional, Tuple
 
 from . import protocol as P
@@ -63,7 +63,8 @@ class Setting:
 
 SETTINGS: List[Setting] = [
     Setting(0x00, "Mode", "", 0, 1, 1,
-            "Logger: beacons, listens for peers and logs encounters. " + P.STANDBY_TEXT,
+            "Logger: beacons, listens for peers and logs encounters. Off: the tag sleeps and "
+            "stops logging (firmware before 02.03.00 only).",
             choices={0: "Off", 1: "Logger"}),
     Setting(0x05, "Proximity threshold", "dB", 0, 200, 85,
             "A peer counts as close when the path loss (its TX power minus the received signal) "
@@ -100,6 +101,25 @@ SETTINGS: List[Setting] = [
 ]
 
 BY_REG = {s.reg: s for s in SETTINGS}
+
+
+def logger_only(fw: str) -> bool:
+    """Firmware 02.03.00 and later: the tag is always a logger (Off and modem are refused)."""
+    return P.fw_at_least(fw, P.NO_OFF_FW)
+
+
+def mode_choices(fw: str) -> List[str]:
+    """The names the Mode setting offers for a tag running firmware `fw`."""
+    return ["Logger"] if logger_only(fw) else ["Off", "Logger"]
+
+
+def settings_for(fw: str) -> List[Setting]:
+    """SETTINGS as they apply to firmware `fw` (Mode: Logger only from 02.03.00)."""
+    if not logger_only(fw):
+        return SETTINGS
+    return [replace(s, choices={1: "Logger"},
+                    help="Logger: beacons, listens for peers and logs encounters. " + P.STANDBY_TEXT)
+            if s.reg == 0x00 else s for s in SETTINGS]
 
 
 def changed(current: Dict[int, int], wanted: Dict[int, int]) -> Dict[int, int]:

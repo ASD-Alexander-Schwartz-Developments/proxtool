@@ -1,13 +1,17 @@
 # Copyright 2026 A.S.D - Alexander Schwartz Developments
 # SPDX-License-Identifier: Apache-2.0
 """proxtool unit tests (no radio): python -m unittest discover -s tests"""
+import argparse
 import asyncio
+import contextlib
+import io
 import os
 import pathlib
 import re
 import struct
 import unittest
 
+from proxtool import cli, gui
 from proxtool import link as L
 from proxtool import protocol as P
 from proxtool import tag
@@ -542,9 +546,16 @@ class Firmware02_02_01(unittest.TestCase):
         self.assertEqual(P.battery_text(0xFF), "?")
         self.assertEqual(P.battery_text(80), "80")
 
-    def test_standby_text_replaces_off_wake(self):
-        self.assertFalse(hasattr(P, "OFF_WAKE_FIXED"))
+    def test_standby_text_new_fw(self):
         self.assertIn("Off cannot be set over Bluetooth", P.STANDBY_TEXT)
+
+    def test_off_text_by_firmware(self):
+        self.assertIn("reconnect its battery", P.off_text("02.02.01"))
+        self.assertIn("reconnect its battery", P.off_text("02.02.05"))
+        old = P.off_text("02.02.00")
+        self.assertIn("02.02.00", old)
+        self.assertIn("cannot be woken again", old)
+        self.assertIn("cannot be woken again", P.off_text("01.02.28"))
 
 
 class FakeLink(L.Link):
@@ -609,6 +620,11 @@ class Release(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(writes, [bytes([0x16])])
 
+    def test_release_arm_reply_too_short(self):
+        ok, writes = run_release("02.03.00", [bytes([0x96, 0x01])])
+        self.assertFalse(ok)
+        self.assertEqual(writes, [bytes([0x16])])
+
     def test_release_refused_by_tag(self):
         ok, _ = run_release("02.03.00", [bytes([0x96, 1, 0]), bytes([0x08])])
         self.assertFalse(ok)
@@ -619,6 +635,72 @@ class Release(unittest.TestCase):
         self.assertEqual(marker_record(6, 500, 1).describe(), "RELEASE 500 ms via BLE")
         self.assertEqual(marker_record(6, 500, 2).describe(), "RELEASE 500 ms via I2C")
         self.assertEqual(marker_record(7, 30, 0).describe(), "NO HOST (no host seen for 30 s)")
+
+
+def run_setcfg(fw, value, extra=()):
+    link = FakeLink(fw, [bytes([0x90]), bytes([0x91, 0, 0, 1, 0])] * 2)
+    old = L._current
+    L.use(FakeTransport(link))
+    try:
+        args = argparse.Namespace(address="AA:BB:CC:DD:EE:FF", register="prox_mode", value=value,
+                                  yes="--yes" in extra)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            try:
+                cli.cmd_setcfg(args)
+                code = 0
+            except SystemExit as e:
+                code = e.code if isinstance(e.code, int) else str(e.code)
+    finally:
+        L._current = old
+    return code, out.getvalue(), [w for w in link.writes if w[0] == P.CMD_SETCFG]
+
+
+class LoggerOnly(unittest.TestCase):
+    def test_mode_choices_new_fw(self):
+        self.assertEqual(settings.mode_choices("02.03.00"), ["Logger"])
+        self.assertEqual(settings.mode_choices("02.04.01"), ["Logger"])
+        mode = [s for s in settings.settings_for("02.03.00") if s.reg == 0x00][0]
+        self.assertEqual(list(mode.choices.values()), ["Logger"])
+        self.assertIn(P.STANDBY_TEXT, mode.help)
+
+    def test_mode_choices_old_fw(self):
+        self.assertEqual(settings.mode_choices("02.02.05"), ["Off", "Logger"])
+        mode = [s for s in settings.settings_for("02.02.05") if s.reg == 0x00][0]
+        self.assertEqual(list(mode.choices.values()), ["Off", "Logger"])
+        self.assertNotIn(P.STANDBY_TEXT, mode.help)
+
+    def test_setcfg_mode0_refused_new_fw(self):
+        for value in (0, 2):
+            code, _, writes = run_setcfg("02.03.00", value, ["--yes"])
+            self.assertIn("not supported by firmware 02.03.00: the tag is always a logger", str(code))
+            self.assertEqual(writes, [])
+
+    def test_setcfg_mode0_old_fw_needs_yes(self):
+        code, out, writes = run_setcfg("02.02.05", 0)
+        self.assertIn("add --yes", str(code))
+        self.assertIn("reconnect its battery", out)
+        self.assertEqual(writes, [])
+        code, _, writes = run_setcfg("02.02.05", 0, ["--yes"])
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0][:5], bytes([P.CMD_SETCFG, 0, 0, 0, 0]))
+
+    def test_setcfg_mode0_old_fw_warning_text(self):
+        _, out, _ = run_setcfg("02.02.00", 0)
+        self.assertIn("cannot be woken again", out)
+
+    def test_setcfg_mode1_new_fw_writes(self):
+        _, _, writes = run_setcfg("02.03.00", 1)
+        self.assertEqual(len(writes), 1)
+
+    def test_release_confirm_text(self):
+        ok = gui.release_confirm_ok
+        self.assertTrue(ok("AA:BB:CC:DD:EE:FF", "eeff"))
+        self.assertTrue(ok("AA:BB:CC:DD:EE:FF", "EEFF"))
+        self.assertTrue(ok("AA:BB:CC:DD:EE:FF", " EE:FF "))
+        self.assertFalse(ok("AA:BB:CC:DD:EE:FF", "EEF"))
+        self.assertFalse(ok("AA:BB:CC:DD:EE:FF", "DDEE"))
+        self.assertFalse(ok("AA:BB:CC:DD:EE:FF", ""))
+        self.assertFalse(ok("", ""))
 
 
 if __name__ == "__main__":

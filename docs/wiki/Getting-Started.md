@@ -18,6 +18,9 @@ On Linux, see [Linux Setup](Linux-Setup) first.
    (see [Reaching Tags](Reaching-Tags)).
 2. Start **ProxTit Tags**. Tags in range appear within a few seconds. A tag in
    standby does not advertise. On a Vesper the tag sleeps while the Vesper is not logging.
+   A tag with firmware before 02.03.00 that was set to **Off** does not advertise either:
+   reconnect its battery (or reset it) and it stays connectable for 30 s (firmware 02.02.01 or
+   later; earlier firmware cannot be woken once Off).
 3. Press **Change...** and choose the folder for the downloads. It is remembered.
 4. Select tags and press **Download**, **Set clock** or **Settings...**. Ctrl-click
    or Shift-click selects several.

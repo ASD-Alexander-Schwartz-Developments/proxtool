@@ -76,9 +76,29 @@ FLAG_LOG_NEAR_FULL = 0x02
 FLAG_LOW_BATTERY = 0x04
 BATTERY_UNKNOWN = 0xFF          # beacon battery level: no plausible reading (firmware 02.02.01)
 
-# Mode Off is not set over Bluetooth any more (firmware 02.03.00 refuses it).
+# Firmware 02.03.00 and later: the tag is always a logger; Off and modem are refused.
+NO_OFF_FW = "02.03.00"
 STANDBY_TEXT = ("On a Vesper the tag sleeps while the Vesper is not logging. "
                 "Off cannot be set over Bluetooth.")
+NO_MODE_TEXT = "not supported by firmware 02.03.00: the tag is always a logger"
+
+# Before 02.03.00, mode Off puts the tag to sleep. From 02.02.01 on it can be woken by
+# reconnecting its battery (or a reset): it then stays connectable for 30 s.
+# Earlier firmware cannot be woken at all once Off (only a debug probe recovers it).
+OFF_WAKE_FIXED = "02.02.01"
+OFF_WAKE_TEXT = ("Mode Off: the tag stops logging and sleeps. To connect again, disconnect and reconnect "
+                 "its battery (or reset it): it then stays connectable for 30 s.")
+OFF_WAKE_OLD_TEXT = ("This tag runs firmware {fw}: once Off it cannot be woken again, not even by reconnecting "
+                     "the battery; only a debug probe (chip erase and reflash) recovers it. Update it to "
+                     "02.02.01 or later first.")
+
+
+def off_text(fw: str) -> str:
+    """The warning to show before switching a tag Off (firmware before 02.03.00)."""
+    if fw_at_least(fw, OFF_WAKE_FIXED):
+        return OFF_WAKE_TEXT
+    return OFF_WAKE_OLD_TEXT.format(fw=fw)
+
 
 # RELEASE needs an ARM first from this firmware on (nonce, 10 s window).
 ARM_RELEASE_FW = "02.03.00"
@@ -97,7 +117,10 @@ def fw_at_least(fw: str, want: str) -> bool:
 
 # Marker records: peer FF:FF:FF:FF:FF:<type>, rssi 127.
 MARKER_RSSI = 127
-MARKERS = {1: "BOOT", 2: "TIMESET", 3: "POWEROFF", 4: "START", 5: "SETTINGS", 6: "RELEASE", 7: "NO HOST", 0xFE: "UNREADABLE"}
+MARKERS = {
+    1: "BOOT", 2: "TIMESET", 3: "POWEROFF", 4: "START", 5: "SETTINGS",
+    6: "RELEASE", 7: "NO HOST", 0xFE: "UNREADABLE",
+}
 POWEROFF_REASONS = {1: "mode Off", 2: "low battery", 3: "host sleep"}
 RELEASE_SOURCES = {1: "BLE", 2: "I2C"}
 
