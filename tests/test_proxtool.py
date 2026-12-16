@@ -629,6 +629,67 @@ class Release(unittest.TestCase):
         ok, _ = run_release("02.03.00", [bytes([0x96, 1, 0]), bytes([0x08])])
         self.assertFalse(ok)
 
+    def test_release_written_flag(self):
+        # link drops (no reply) after the RELEASE write: the flag says it went out
+        link = FakeLink("02.03.00", [bytes([0x96, 1, 0])])
+
+        async def go():
+            async with tag.Tag("AA:BB:CC:DD:EE:FF", FakeTransport(link)) as t:
+                try:
+                    await t.release(500)
+                except IndexError:
+                    pass
+                return t.release_written
+        self.assertTrue(asyncio.run(go()))
+
+    def test_release_written_flag_arm_drop(self):
+        link = FakeLink("02.03.00", [])
+
+        async def go():
+            async with tag.Tag("AA:BB:CC:DD:EE:FF", FakeTransport(link)) as t:
+                try:
+                    await t.release(500)
+                except IndexError:
+                    pass
+                return t.release_written
+        self.assertFalse(asyncio.run(go()))
+
+    def test_release_message_fired(self):
+        text, err = gui.release_message("AA:BB", 500, True, None, True)
+        self.assertEqual(text, "AA:BB: release fired (500 ms)")
+        self.assertFalse(err)
+
+    def test_release_message_refused(self):
+        text, err = gui.release_message("AA:BB", 500, False, None, True)
+        self.assertIn("REFUSED", text)
+        self.assertTrue(err)
+
+    def test_release_message_failed_before_sending(self):
+        text, err = gui.release_message("AA:BB", 500, None, OSError("no link"), False)
+        self.assertIn("failed before sending", text)
+        self.assertIn("no link", text)
+        self.assertNotIn("unknown", text)
+        self.assertTrue(err)
+
+    def test_release_message_outcome_unknown(self):
+        text, err = gui.release_message("AA:BB", 500, None, OSError("link lost"), True)
+        self.assertIn("outcome unknown", text)
+        self.assertIn("RELEASE marker", text)
+        self.assertNotIn("failed before", text)
+        self.assertNotIn("REFUSED", text)
+        self.assertTrue(err)
+
+    def test_version_is_0_5_0(self):
+        import io
+        import contextlib
+        import proxtool
+        from proxtool import cli
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            cli.main(["--version"])
+        self.assertEqual(proxtool.__version__, "0.5.0")
+        self.assertIn("0.5.0", out.getvalue())
+
     def test_marker_names(self):
         self.assertEqual(marker_record(6, 500, 1).marker, "RELEASE")
         self.assertEqual(marker_record(7, 30, 0).marker, "NO HOST")

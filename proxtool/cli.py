@@ -607,6 +607,8 @@ def cmd_pair_check(a) -> None:
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="proxtool", description="ProxTit BLE tags: scan, configure, download, bench test")
+    from . import __version__
+    ap.add_argument("--version", action="version", version=f"proxtool {__version__}")
     ap.add_argument("--via", default=os.environ.get("PROXTOOL_VIA", "ble"), metavar="RADIO",
                     help="how to reach tags: 'ble' (this computer's Bluetooth, default) or 'ncp[:PORT]' "
                          "(USB adapter with Silicon Labs NCP firmware, e.g. a Thunderboard); env PROXTOOL_VIA")

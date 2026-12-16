@@ -75,6 +75,7 @@ class Tag:
                                   else legacy_local_time)
         self.link: Optional[L.Link] = None
         self._fw: Optional[str] = None
+        self.release_written = False
         self._legacy: Optional[bool] = None
 
     async def __aenter__(self) -> "Tag":
@@ -238,13 +239,17 @@ class Tag:
     async def release(self, width_ms: int) -> bool:
         """Pulse the release output. Firmware from ARM_RELEASE_FW on needs an ARM
         first (the tag answers with a one-time nonce valid for 10 s); older firmware
-        takes the plain 2-byte RELEASE."""
+        takes the plain 2-byte RELEASE. `release_written` turns True just before the
+        RELEASE write goes out: after that, an exception leaves the outcome unknown."""
+        self.release_written = False
         if P.fw_at_least(await self.firmware(), P.ARM_RELEASE_FW):
             r = await self.command(P.CMD_ARM_RELEASE)
             if not P.reply_ok(r, P.CMD_ARM_RELEASE) or len(r) < 3:
                 return False
             nonce = struct.unpack_from("<H", r, 1)[0]
+            self.release_written = True
             r = await self.command(P.CMD_RELEASE, P.release_payload(width_ms, nonce))
         else:
+            self.release_written = True
             r = await self.command(P.CMD_RELEASE, struct.pack("<H", width_ms))
         return P.reply_ok(r, P.CMD_RELEASE)

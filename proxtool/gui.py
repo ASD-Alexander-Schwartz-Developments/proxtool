@@ -40,6 +40,20 @@ def release_confirm_ok(address: str, typed: str) -> bool:
     return len(want) == 4 and got == want
 
 
+def release_message(address: str, width_ms: int, ok, err, maybe_sent: bool):
+    """(log text, is_error) for the end of a release. `maybe_sent`: the RELEASE write
+    may have reached the tag, so an exception does not prove the pulse did not fire."""
+    if err:
+        if maybe_sent:
+            return (f"{address}: release outcome unknown ({err}). The link failed after RELEASE "
+                    "was sent, so the pulse may have fired. Download the tag and look for the "
+                    "RELEASE marker in its log: that is the evidence.", True)
+        return f"{address}: release failed before sending ({err}); nothing fired.", True
+    if ok:
+        return f"{address}: release fired ({width_ms} ms)", False
+    return f"{address}: release REFUSED by the tag", True
+
+
 # ---- Bluetooth thread -------------------------------------------------------------
 
 class Radio:
@@ -492,6 +506,8 @@ class App:
 
     # -- release --
     def _release(self) -> None:
+        if self.busy:
+            return
         sel = self._selected()
         if not sel:
             return
@@ -501,17 +517,23 @@ class App:
         ReleaseDialog(self, sel[0])
 
     def fire_release(self, address: str, width_ms: int) -> None:
+        if self.busy:
+            messagebox.showinfo(TITLE, "Wait until the current operation has finished.")
+            return
         self._set_busy(True, f"Releasing {address}...")
+        written = {"v": False}
+
+        async def op(t):
+            try:
+                return await t.release(width_ms)
+            finally:
+                written["v"] = t.release_written    # also when the link drops mid-call
 
         def done(ok, err):
             self._set_busy(False)
-            if err:
-                self.log(f"{address}: release failed: {err}", error=True)
-            elif ok:
-                self.log(f"{address}: release fired ({width_ms} ms)")
-            else:
-                self.log(f"{address}: release REFUSED by the tag", error=True)
-        self.radio.run_on_tag(address, lambda t: t.release(width_ms), done)
+            text, is_err = release_message(address, width_ms, ok, err, written["v"])
+            self.log(text, error=is_err)
+        self.radio.run_on_tag(address, op, done)
 
     # -- details --
     def _details(self) -> None:
@@ -677,6 +699,7 @@ class ReleaseDialog:
         w = self.win = tk.Toplevel(app.root)
         w.title(f"Release: {address}")
         w.transient(app.root)
+        w.grab_set()        # modal: the main window cannot start another operation meanwhile
         frm = ttk.Frame(w, padding=10)
         frm.pack(fill="both", expand=True)
         ttk.Label(frm, text=f"Fire the release output of tag {address}.", wraplength=app.px(420),
