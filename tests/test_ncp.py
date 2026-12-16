@@ -166,6 +166,16 @@ def run(coro):
 
 
 class Ncp(unittest.TestCase):
+    def test_only_stack_11_bundled(self):
+        self.assertEqual(sorted(ncp.XAPIS), [11])
+
+    def test_unsupported_message_points_to_reflash(self):
+        msg = ncp.unsupported_stack_message("9.0.0")
+        self.assertIn("stack 11", msg)
+        self.assertIn("NCP", msg)
+        self.assertIn("NCP-README", msg)
+        self.assertNotIn("PROXTOOL_XAPI", msg)
+
     def test_parse_ad(self):
         name, mfr = ncp.parse_ad(bytes([2, 1, 6, 4, 9]) + b"PRX" + bytes([4, 0xFF, 0xFF, 0x02, 0xAB]))
         self.assertEqual(name, "PRX")

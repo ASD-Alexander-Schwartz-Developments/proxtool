@@ -16,7 +16,7 @@ notices are kept, as this file does.
 | async-timeout (Python < 3.11 only) | timeouts | Apache License 2.0 | aio-libs contributors | <https://github.com/aio-libs/async-timeout> |
 | pyBGAPI (optional, `ncp` transport) | talking to a Silicon Labs NCP adapter | zlib | Silicon Laboratories Inc. | <https://pypi.org/project/pybgapi/> |
 | pySerial (optional, `ncp` transport) | the adapter's serial port | BSD-3-Clause | Chris Liechti | <https://github.com/pyserial/pyserial> |
-| `proxtool/api/sl_bt-9.0.0.xapi`, `sl_bt-11.0.1.xapi` (shipped) | Bluetooth API definitions for pyBGAPI (Simplicity SDK 2024.12 and 2025.12), from Silicon Labs' pybgapi-examples | zlib | Silicon Laboratories Inc. | see the zlib text below |
+| `proxtool/api/sl_bt-11.0.1.xapi` (shipped) | Bluetooth API definition for pyBGAPI (Simplicity SDK 2025.12), from Silicon Labs' pybgapi-examples | zlib | Silicon Laboratories Inc. | see the zlib text below |
 
 Not shipped: Pillow (MIT-CMU) was used once to make the icon files in `assets/`.
 macOS (pyobjc, MIT) is not supported.

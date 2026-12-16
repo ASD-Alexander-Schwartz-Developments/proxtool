@@ -524,11 +524,10 @@ class Ncp(unittest.TestCase):
     """T1: a definition of the adapter's own major version, or a clear refusal."""
 
     def test_exact_major(self):
-        self.assertTrue(ncp.xapi_for(9).endswith("sl_bt-9.0.0.xapi"))
+        self.assertIsNone(ncp.xapi_for(9))
         self.assertTrue(ncp.xapi_for(11).endswith("sl_bt-11.0.1.xapi"))
         self.assertIsNone(ncp.xapi_for(12))
-        if 10 not in ncp.XAPIS:
-            self.assertIsNone(ncp.xapi_for(10))     # was 9.x: reads worked, every write refused
+        self.assertIsNone(ncp.xapi_for(10))     # a 9.x file reads but every write is refused
         self.assertIn("10.1.1", ncp.unsupported_stack_message("10.1.1"))
 
 

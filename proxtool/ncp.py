@@ -14,9 +14,9 @@ the tags are (a USB extension cable).
 
 Needs `pip install pybgapi` (Silicon Labs, zlib licence). BGAPI renumbers
 commands and events between major stack versions (e.g. 11.x moved GATT write and
-characteristic-value), so proxtool ships one definition per major version, from
-Silicon Labs' zlib-licensed pybgapi-examples (api/sl_bt-<version>.xapi), asks the
-adapter which stack it runs and uses the matching one. PROXTOOL_XAPI names a
+characteristic-value), so proxtool ships the definition of one major version
+(stack 11), from Silicon Labs' zlib-licensed pybgapi-examples
+(api/sl_bt-<version>.xapi), and asks the adapter which stack it runs. PROXTOOL_XAPI names a
 definition file to use instead.
 """
 from __future__ import annotations
@@ -64,10 +64,9 @@ def xapi_for(major: int) -> Optional[str]:
 
 
 def unsupported_stack_message(version: str) -> str:
-    have = ", ".join(f"{m}.x" for m in sorted(XAPIS))
-    return (f"the NCP adapter runs Bluetooth stack {version}; this proxtool has API definitions for "
-            f"stacks {have} only. Flash the adapter with a supported NCP image, or point PROXTOOL_XAPI "
-            f"at the sl_bt.xapi of the adapter's stack version.")
+    return (f"The NCP adapter runs Bluetooth stack {version}. "
+            "This proxtool needs the NCP firmware with Bluetooth stack 11. "
+            "Flash the dongle with the NCP image supplied with proxtool (see NCP-README in the package).")
 
 
 def _tolerate_unknown_events(bgapi) -> None:
