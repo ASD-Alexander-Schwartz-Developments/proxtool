@@ -37,7 +37,8 @@ MIGRATED_REGS = frozenset({
     0x07,       # scan_window_ms
 })
 
-RECONNECT_S = 60.0          # how long to keep trying to reach the tag after the update
+RECONNECT_S = dfu.RESTART_FIND_S   # how long to keep trying to reach the tag after the update (an add-on
+                                   # restarts in standby: up to ~60 s before it advertises)
 RETRY_S = 2.0
 LEGACY_SCAN_S = 6.0         # a 01.x tag reports its record count only in its beacon
 LEGACY_SCAN_TRIES = 3
@@ -184,7 +185,9 @@ async def upgrade(address: str, gbl: bytes, out_dir: str, transport=None,
 
     # 7. Reach the tag again (retry), read version and settings; set the clock only
     # if dfu.update did not get to it.
-    deadline = time.monotonic() + RECONNECT_S
+    # dfu.update already listened RESTART_FIND_S for the restarted tag: one more try, not a second wait.
+    wait = 0.0 if isinstance(update_error, dfu.TagNotHeard) else RECONNECT_S
+    deadline = time.monotonic() + wait
     fw_after, regs_after, last = "?", {}, update_error      # regs_after None: snapshot failed
     while True:
         try:

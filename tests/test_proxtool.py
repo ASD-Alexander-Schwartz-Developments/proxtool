@@ -716,6 +716,45 @@ def run_setcfg(fw, value, extra=()):
     return code, out.getvalue(), [w for w in link.writes if w[0] == P.CMD_SETCFG]
 
 
+class ModalGrab(unittest.TestCase):
+    """grab_set right after Toplevel() raises TclError "window not viewable" on Linux/X11."""
+
+    class Win:
+        def __init__(self, fails, exists=True):
+            self.fails, self.exists, self.grabbed, self.delays = fails, exists, False, []
+
+        def grab_set(self):
+            import tkinter as tk
+            if self.fails > 0:
+                self.fails -= 1
+                raise tk.TclError("grab failed: window not viewable")
+            self.grabbed = True
+
+        def after(self, ms, fn):
+            self.delays.append(ms)
+            fn()
+
+        def winfo_exists(self):
+            return self.exists
+
+    def test_grab_when_viewable_retries_until_mapped(self):
+        w = self.Win(fails=3)
+        gui.grab_when_viewable(w)
+        self.assertTrue(w.grabbed)
+        self.assertEqual(len(w.delays), 3)
+
+    def test_grab_when_viewable_gives_up_quietly(self):
+        w = self.Win(fails=10 ** 6)
+        gui.grab_when_viewable(w)                   # no exception, bounded retries
+        self.assertFalse(w.grabbed)
+        self.assertLess(len(w.delays), 100)
+
+    def test_grab_when_viewable_stops_when_window_closed(self):
+        w = self.Win(fails=1, exists=False)
+        gui.grab_when_viewable(w)
+        self.assertFalse(w.grabbed)
+
+
 class LoggerOnly(unittest.TestCase):
     def test_mode_choices_new_fw(self):
         self.assertEqual(settings.mode_choices("02.03.00"), ["Logger"])

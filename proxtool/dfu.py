@@ -35,6 +35,13 @@ APPLOADER_VERSION = "4f4a2368-8cca-451e-bfff-cf0e2ee23e9f"
 CTRL_START = b"\x00"
 CTRL_END = b"\x03"
 
+# After the update the tag restarts. An add-on (VT04, firmware 02.03.00+) restarts
+# in standby and advertises only when its host starts it or after its 30 s no-host
+# fallback; a Vesper in session starts it at its next poll (up to 60 s). Listen
+# that long before saying the tag was not heard.
+RESTART_FIND_S = 75.0
+RESTART_TEXT = "Waiting for the tag to restart; an add-on waits up to 30 s for its host before it advertises"
+
 GBL_HEADER_TAG = 0x03A617EB                 # first 4 bytes of every .gbl, little-endian
 GBL_APP_TAG = 0xF40A0AF4                    # application properties tag
 VERSION_RE = re.compile(rb"(?<![0-9])([0-9]{2}\.[0-9]{2}\.[0-9]{2})(?![0-9])")
@@ -45,6 +52,10 @@ class GblInfo:
     size: int
     version: Optional[str]                  # ProxTit version string found in the image, if any
     has_app: bool
+
+
+class TagNotHeard(RuntimeError):
+    """The update was sent, but the restarted tag was not heard within RESTART_FIND_S."""
 
 
 def check_gbl(data: bytes) -> GblInfo:
@@ -129,10 +140,10 @@ async def update(address: str, gbl: bytes, progress: Progress, transport=None) -
         await link.close()
 
     # 3. The tag restarts into the new firmware: read its version back.
-    progress("Waiting for the tag to restart", 0.97)
+    progress(RESTART_TEXT, 0.97)
     await asyncio.sleep(3.0)
-    if await t.find([address], 30.0) is None:
-        raise RuntimeError("update sent, but the tag was not heard afterwards; check it with Details")
+    if await t.find([address], RESTART_FIND_S) is None:
+        raise TagNotHeard("update sent, but the tag was not heard afterwards; check it with Details")
     # The restart clears the tag's "clock set" flag and restores the clock from its
     # last save, so set it again (bench 2026-11-19). The first connection right
     # after the restart sometimes fails: retry a few times.

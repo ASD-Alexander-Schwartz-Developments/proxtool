@@ -54,6 +54,18 @@ def release_message(address: str, width_ms: int, ok, err, maybe_sent: bool):
     return f"{address}: release REFUSED by the tag", True
 
 
+def grab_when_viewable(win, tries: int = 40, delay_ms: int = 25) -> None:
+    """Make `win` modal. On Linux/X11 grab_set right after Toplevel() fails with
+    "grab failed: window not viewable" until the window manager maps it, so retry
+    for up to tries x delay_ms (1 s), and give up quietly if the window is closed
+    meanwhile or never maps (the dialog then still works, only not modal)."""
+    try:
+        win.grab_set()
+    except tk.TclError:
+        if tries > 1:
+            win.after(delay_ms, lambda: win.winfo_exists() and grab_when_viewable(win, tries - 1, delay_ms))
+
+
 # ---- Bluetooth thread -------------------------------------------------------------
 
 class Radio:
@@ -699,7 +711,7 @@ class ReleaseDialog:
         w = self.win = tk.Toplevel(app.root)
         w.title(f"Release: {address}")
         w.transient(app.root)
-        w.grab_set()        # modal: the main window cannot start another operation meanwhile
+        grab_when_viewable(w)   # modal: the main window cannot start another operation meanwhile
         frm = ttk.Frame(w, padding=10)
         frm.pack(fill="both", expand=True)
         ttk.Label(frm, text=f"Fire the release output of tag {address}.", wraplength=app.px(420),

@@ -8,6 +8,7 @@ import io
 import os
 import struct
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -292,6 +293,26 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(res.fw_after, "02.03.00")
         self.assertEqual(w.calls.count("set_time"), 1)
 
+    def test_upgrade_does_not_wait_twice_when_dfu_did_not_hear_the_tag(self):
+        """dfu.update already listened RESTART_FIND_S for the restarted tag: one more try, not another wait."""
+        w = World()
+
+        async def not_heard(*a, **k):
+            w.connect_failures = 10 ** 6                # the tag never answers after the update
+            raise dfu.TagNotHeard("update sent, but the tag was not heard afterwards")
+
+        with mock.patch.object(upgrade, "Tag", lambda address, transport=None: FakeTag(w)), \
+                mock.patch.object(dfu, "update", not_heard), \
+                mock.patch.object(upgrade, "RETRY_S", 0.01), mock.patch.object(upgrade, "RECONNECT_S", 30.0):
+            start = time.monotonic()
+            with self.assertRaises(upgrade.UpgradeError) as cm:
+                asyncio.run(upgrade.upgrade(ADDR, make_gbl("02.03.00"), self.out, progress=lambda s: None))
+        self.assertLess(time.monotonic() - start, 5.0)
+        self.assertIn("could not be reached", str(cm.exception))
+
+    def test_upgrade_reconnect_covers_an_addon_restart(self):
+        self.assertGreaterEqual(upgrade.RECONNECT_S, dfu.RESTART_FIND_S)
+
     def test_migrated_regs_are_the_radio_schedule(self):
         self.assertEqual({P.REGS[r] for r in upgrade.MIGRATED_REGS},
                          {"beacon_interval_ms", "beacon_duration_x100ms", "scan_interval_ms", "scan_window_ms"})
@@ -349,3 +370,45 @@ class UpgradeCli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DfuRestartWait(unittest.TestCase):
+    """After the file is sent, an add-on 02.03.00+ restarts in standby and advertises only after its
+    30 s no-host fallback, or when its Vesper starts it (next poll, up to 60 s)."""
+
+    class Link:
+        mtu = 247
+
+        def has(self, uuid):
+            return True                                 # already in AppLoader mode
+
+        async def write(self, uuid, data, response=True):
+            pass
+
+        async def close(self):
+            pass
+
+    class Transport:
+        def __init__(self):
+            self.finds = []
+
+        async def connect(self, address):
+            return DfuRestartWait.Link()
+
+        async def find(self, addresses, timeout):
+            self.finds.append(timeout)
+            return None if len(self.finds) > 1 else addresses[0]
+
+    def test_dfu_waits_for_an_addon_in_standby(self):
+        t = self.Transport()
+        texts = []
+
+        async def no_sleep(_s):
+            pass
+
+        with mock.patch.object(dfu.asyncio, "sleep", no_sleep):
+            with self.assertRaises(dfu.TagNotHeard):
+                asyncio.run(dfu.update(ADDR, make_gbl("02.03.00"), lambda s, f: texts.append(s), t))
+        self.assertGreaterEqual(dfu.RESTART_FIND_S, 75.0)
+        self.assertEqual(t.finds[-1], dfu.RESTART_FIND_S)
+        self.assertTrue(any("30 s" in s for s in texts), texts)

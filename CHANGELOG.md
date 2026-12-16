@@ -9,6 +9,8 @@ Works with tag firmware 02.03.00 and the VT04 add-on.
 - New command `proxtool upgrade`: downloads the tag, checks that the whole log arrived, then updates the firmware, sets the clock and checks the version and settings. It stops on a short download and keeps the CSV. You give it the `.gbl` path; no firmware is in this repository.
 - NCP dongle: Bluetooth stack 11 only. Reflash the dongle with the NCP image (see NCP-README).
 - Settings: firmware 02.03.00 is Logger only (proximity mode 1). Off stays available, with its wake warning, for older firmware.
+- Update: after the firmware is sent, proxtool listens up to 75 s for the restarted tag (was 30 s). An add-on on 02.03.00 restarts in standby and advertises only when its host starts it or after 30 s without a host.
+- Window: the Release dialog no longer fails to open on Linux/X11 ("grab failed: window not viewable").
 
 ## 0.4.0
 
