@@ -147,8 +147,8 @@ async def upgrade(address: str, gbl: bytes, out_dir: str, transport=None,
         raise UpgradeError(f"the download stopped after {written} of {expected} record(s): {e}. "
                            f"The tag was not updated. What was read is kept in {csv_path}")
 
-    # 4. The count must match.
-    if written != expected:
+    # 4. At least the reported count must be saved (a tag keeps logging during the download).
+    if written < expected:
         raise UpgradeError(f"read {written} record(s) but the tag reported {expected}. "
                            f"The tag was not updated. What was read is kept in {csv_path}")
     progress(f"{written} record(s) saved; updating the firmware")

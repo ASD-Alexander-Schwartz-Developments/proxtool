@@ -155,6 +155,12 @@ class UpgradeTests(unittest.TestCase):
         self.assertEqual(len(self.csv_rows(os.path.join(self.out, files[0]))), 7)
         self.assertIn(files[0], str(cm.exception))
 
+    def test_upgrade_proceeds_when_tag_logged_more_during_download(self):
+        w = World(pending=10, deliver=11)
+        res = self.run_upgrade(w)
+        self.assertEqual(res.records, 11)
+        self.assertEqual(w.calls.count("update"), 1)
+
     def test_upgrade_refuses_when_download_stops_with_an_error(self):
         w = World(pending=10)
 
