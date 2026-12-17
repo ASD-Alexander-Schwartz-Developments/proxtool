@@ -62,7 +62,13 @@ def unreachable_message(address: str, err) -> str:
 
 def _tag_errors():
     from . import dfu, link as L
-    return (L.LinkError, dfu.TagNotHeard)
+    errs = [L.LinkError, dfu.TagNotHeard, asyncio.TimeoutError]
+    try:                                    # the computer's Bluetooth (bleak) raises its own errors
+        from bleak.exc import BleakError
+        errs.append(BleakError)
+    except ImportError:
+        pass
+    return tuple(errs)
 
 
 def reachable(fn):
@@ -227,7 +233,7 @@ def cmd_release(a) -> None:
                   "so the pulse may have fired. Download the tag and look for the RELEASE marker in its "
                   "log: that is the evidence.", file=sys.stderr)
         else:
-            print(unreachable_message(a.address, e) + " Nothing was sent; nothing fired.", file=sys.stderr)
+            print(unreachable_message(a.address, e) + " RELEASE was not sent; nothing fired.", file=sys.stderr)
         sys.exit(2)
     print("pulse started" if ok else "REFUSED (0 ms, a pulse running, or no ARM)")
 

@@ -803,10 +803,6 @@ class LoggerOnly(unittest.TestCase):
         self.assertFalse(ok("", ""))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class FlakyTransport(L.Transport):
     """connect() raises LinkError `failures` times, then hands out the link."""
 
@@ -914,3 +910,109 @@ class Unreachable(unittest.TestCase):
         self.assertIn("outcome unknown", text)
         self.assertIn("RELEASE marker", text)
         self.assertEqual(len(link.writes), 1)
+
+
+class FakeBleakError(Exception):
+    """Stands in for bleak.exc.BleakError (bleak is not needed to run the tests)."""
+
+
+class BleakStyleTransport(L.Transport):
+    """What BleakTransport.connect does for an absent tag: not a LinkError."""
+
+    def __init__(self, link=None):
+        self.link = link
+
+    async def connect(self, address, timeout=20.0):
+        if self.link is not None:
+            return self.link
+        raise FakeBleakError("Device with address AA:BB:CC:DD:EE:FF was not found.")
+
+
+def run_cli_with(transport, fn, args):
+    import sys
+    import types
+    from unittest import mock
+    bleak = types.ModuleType("bleak")
+    exc = types.ModuleType("bleak.exc")
+    exc.BleakError = FakeBleakError
+    bleak.exc = exc
+    old = L._current
+    L.use(transport)
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with mock.patch.dict(sys.modules, {"bleak": bleak, "bleak.exc": exc}), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                fn(args)
+                code = 0
+            except SystemExit as e:
+                code = e.code
+    finally:
+        L._current = old
+    return code, out.getvalue() + err.getvalue()
+
+
+class BleakUnreachable(unittest.TestCase):
+    ADDR = "AA:BB:CC:DD:EE:FF"
+
+    def test_info_bleak_not_found_plain_line(self):
+        code, text = run_cli_with(BleakStyleTransport(), cli.cmd_info, argparse.Namespace(address=self.ADDR))
+        self.assertEqual(code, 2)
+        self.assertNotIn("Traceback", text)
+        self.assertIn(f"could not reach the tag {self.ADDR}", text)
+        self.assertIn("Move closer and try again.", text)
+
+    def test_info_timeout_plain_line(self):
+        class Slow(L.Transport):
+            async def connect(self, address, timeout=20.0):
+                raise asyncio.TimeoutError()
+        code, text = run_cli_with(Slow(), cli.cmd_info, argparse.Namespace(address=self.ADDR))
+        self.assertEqual(code, 2)
+        self.assertNotIn("Traceback", text)
+        self.assertIn("could not reach the tag", text)
+
+    def test_release_bleak_error_before_write_nothing_fired(self):
+        code, text = run_cli_with(BleakStyleTransport(), cli.cmd_release,
+                                  argparse.Namespace(address=self.ADDR, ms=500, yes=True))
+        self.assertEqual(code, 2)
+        self.assertNotIn("Traceback", text)
+        self.assertNotIn("outcome unknown", text)
+        self.assertIn("RELEASE was not sent; nothing fired.", text)
+
+    def test_release_bleak_error_after_write_outcome_unknown(self):
+        class DropsBleak(FakeLink):
+            async def write(self, uuid, data, response=True):
+                await super().write(uuid, data, response)
+                raise FakeBleakError("disconnected")
+        link = DropsBleak("02.02.01", [])
+        code, text = run_cli_with(BleakStyleTransport(link), cli.cmd_release,
+                                  argparse.Namespace(address=self.ADDR, ms=500, yes=True))
+        self.assertEqual(code, 2)
+        self.assertIn("outcome unknown", text)
+        self.assertIn("RELEASE marker", text)
+        self.assertEqual(len(link.writes), 1)
+
+    def test_update_tag_not_heard_plain_line(self):
+        import os
+        import tempfile
+        from unittest import mock
+        from proxtool import dfu
+        f = tempfile.NamedTemporaryFile(delete=False, suffix=".gbl")
+        f.write(b"x")
+        f.close()
+        self.addCleanup(os.unlink, f.name)
+
+        async def not_heard(*a, **k):
+            raise dfu.TagNotHeard("no beacon from the tag")
+        args = argparse.Namespace(address=self.ADDR, file=f.name, yes=True)
+        with mock.patch.object(dfu, "check_gbl", return_value=argparse.Namespace(size=1, version="02.03.00")), \
+                mock.patch.object(dfu, "update", not_heard):
+            code, text = run_cli_with(FakeTransport(None), cli.cmd_update, args)
+        self.assertEqual(code, 2)
+        self.assertNotIn("Traceback", text)
+        self.assertIn(f"could not reach the tag {self.ADDR} (no beacon from the tag). Move closer and try again.", text)
+
+
+
+if __name__ == "__main__":
+    unittest.main()
