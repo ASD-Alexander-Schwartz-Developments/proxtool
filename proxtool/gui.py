@@ -561,7 +561,9 @@ class App:
                 self.log(f"{address}: {err}", error=True)
                 return
             lines = [f"Tag {info.address}", f"Firmware {info.firmware}",
-                     f"Clock {iso(info.time)} UTC ({info.time - int(time.time()):+d} s vs this computer)",
+                     f"Clock {iso(info.time)} UTC ({info.time - int(time.time()):+d} s vs this computer)"
+                     + ("  NOT SET since the tag restarted: use Set clock"
+                        if "flags" in info.stats and not (info.stats["flags"] & P.FLAG_TIME_SET) else ""),
                      f"Log: {info.page.pending} record(s) waiting, {info.page.overwritten} overwritten "
                      "(lifetime, log full)", "", "Settings:"]
             for s in S.SETTINGS:

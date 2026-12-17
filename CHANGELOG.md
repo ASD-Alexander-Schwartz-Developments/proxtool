@@ -12,6 +12,7 @@ Works with tag firmware 02.03.00 and the VT04 add-on.
 - Update: after the firmware is sent, proxtool listens up to 75 s for the restarted tag (was 30 s). An add-on on 02.03.00 restarts in standby and advertises only when its host starts it or after 30 s without a host.
 - USB adapter (NCP): connections use a 5 s supervision timeout (was 1 s), and a connection that fails while it is set up is tried once more after 1 s. A tag with a weak cell that pauses for a few seconds no longer drops the link. Nothing is ever retried once a command was sent.
 - A tag that cannot be reached gives one plain line ("could not reach the tag ... Move closer and try again.") and exit code 2, instead of a traceback.
+- `info` and the window's details say "CLOCK NOT SET" when the tag's clock has not been set since it restarted. After a restart the clock carries on from the newest record and runs late: run `settime`.
 - Window: the Release dialog no longer fails to open on Linux/X11 ("grab failed: window not viewable").
 
 ## 0.4.0

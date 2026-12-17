@@ -1013,6 +1013,47 @@ class BleakUnreachable(unittest.TestCase):
         self.assertIn(f"could not reach the tag {self.ADDR} (no beacon from the tag). Move closer and try again.", text)
 
 
+class InfoClockState(unittest.TestCase):
+    """info must say when the tag reports its clock as not set since the last restart."""
+
+    def _run(self, stats):
+        import time as _t
+        from unittest import mock
+        i = P.TagInfo("AA:BB:CC:DD:EE:FF", firmware="02.03.00", time=int(_t.time()) - 90,
+                      page=P.Page(0, 0, 0, int(_t.time()) - 90), stats=dict(stats))
+
+        class FakeTagCM:
+            def __init__(self, addr):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def info(self):
+                return i
+        out = io.StringIO()
+        with mock.patch("proxtool.ble.Tag", FakeTagCM), contextlib.redirect_stdout(out):
+            cli.cmd_info(argparse.Namespace(address=i.address))
+        return out.getvalue()
+
+    def test_clock_not_set_is_shown(self):
+        text = self._run({"uptime_s": 34, "flags": 0})
+        clock_line = [l for l in text.splitlines() if l.startswith("clock ")][0]
+        self.assertIn("CLOCK NOT SET", clock_line)
+        self.assertIn("settime", clock_line)
+
+    def test_clock_set_has_no_warning(self):
+        text = self._run({"uptime_s": 34, "flags": P.FLAG_TIME_SET})
+        self.assertNotIn("NOT SET", text)
+
+    def test_no_flags_no_claim(self):
+        # 01.02.x (legacy) tags have no stats: say nothing either way.
+        text = self._run({})
+        self.assertNotIn("NOT SET", text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -128,7 +128,11 @@ def cmd_info(a) -> None:
     drift = i.time - int(time.time())
     build = i.stats.get("build")
     print(f"tag {i.address}  firmware {i.firmware}" + (f"  build {build}" if build else ""))
-    print(f"clock {iso(i.time)} UTC ({drift:+d} s vs this PC)")
+    # The tag's "clock set since this boot" flag (02.00.00+; 01.02.x sends no stats).
+    # After a restart the clock resumes from the newest record and runs late.
+    unset = "flags" in i.stats and not (i.stats["flags"] & P.FLAG_TIME_SET)
+    print(f"clock {iso(i.time)} UTC ({drift:+d} s vs this PC)"
+          + ("  CLOCK NOT SET since the tag restarted: run settime" if unset else ""))
     print(f"log: {i.page.pending} waiting, head seq {i.page.head_seq}, {i.page.overwritten} overwritten (lifetime)")
     print("config:")
     for k, v in i.config.items():
