@@ -411,4 +411,4 @@ class DfuRestartWait(unittest.TestCase):
                 asyncio.run(dfu.update(ADDR, make_gbl("02.03.00"), lambda s, f: texts.append(s), t))
         self.assertGreaterEqual(dfu.RESTART_FIND_S, 75.0)
         self.assertEqual(t.finds[-1], dfu.RESTART_FIND_S)
-        self.assertTrue(any("30 s" in s for s in texts), texts)
+        self.assertTrue(any("restart" in s and "up to a minute" in s and "add-on" not in s for s in texts), texts)

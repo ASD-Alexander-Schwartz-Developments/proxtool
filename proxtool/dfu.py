@@ -40,7 +40,7 @@ CTRL_END = b"\x03"
 # fallback; a Vesper in session starts it at its next poll (up to 60 s). Listen
 # that long before saying the tag was not heard.
 RESTART_FIND_S = 75.0
-RESTART_TEXT = "Waiting for the tag to restart; an add-on waits up to 30 s for its host before it advertises"
+RESTART_TEXT = "Waiting for the tag to restart; this can take up to a minute"
 
 GBL_HEADER_TAG = 0x03A617EB                 # first 4 bytes of every .gbl, little-endian
 GBL_APP_TAG = 0xF40A0AF4                    # application properties tag
