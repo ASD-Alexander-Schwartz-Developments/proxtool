@@ -444,7 +444,7 @@ class NcpTransport(L.Transport):
             await asyncio.wait_for(opened, timeout)
         except asyncio.TimeoutError:
             await link.close()
-            raise L.LinkError(f"could not connect to {addr} (in range? awake?)")
+            raise L.LinkError(f"no answer within {timeout:.0f} s")
         try:
             await link.discover()
         except Exception:

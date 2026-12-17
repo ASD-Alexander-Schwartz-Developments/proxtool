@@ -9,6 +9,7 @@ import csv
 import datetime as dt
 import json
 import os
+import re
 import struct
 import sys
 import time
@@ -57,7 +58,16 @@ def read_csv(path: str) -> List[P.Record]:
 
 
 def unreachable_message(address: str, err) -> str:
-    return f"could not reach the tag {address} ({err}). Move closer and try again."
+    # One flat reason: bleak errors carry (text, code) args, and a timeout has no text.
+    args = getattr(err, "args", ())
+    reason = args[0] if args and isinstance(args[0], str) else str(err)
+    reason = re.sub(r"\. (\w)", lambda m: "; " + m.group(1).lower(), reason.strip().rstrip(".")) or "no answer in time"
+    return f"could not reach the tag {address} ({reason}). Move closer and try again."
+
+
+def version_text() -> str:
+    import proxtool
+    return f"proxtool {proxtool.__version__}" + (f" (build {proxtool.BUILD})" if proxtool.BUILD else "")
 
 
 def _tag_errors():
@@ -664,8 +674,7 @@ def cmd_pair_check(a) -> None:
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="proxtool", description="ProxTit BLE tags: scan, configure, download, bench test")
-    from . import __version__
-    ap.add_argument("--version", action="version", version=f"proxtool {__version__}")
+    ap.add_argument("--version", action="version", version=version_text())
     ap.add_argument("--via", default=os.environ.get("PROXTOOL_VIA", "ble"), metavar="RADIO",
                     help="how to reach tags: 'ble' (this computer's Bluetooth, default) or 'ncp[:PORT]' "
                          "(USB adapter with Silicon Labs NCP firmware, e.g. a Thunderboard); env PROXTOOL_VIA")

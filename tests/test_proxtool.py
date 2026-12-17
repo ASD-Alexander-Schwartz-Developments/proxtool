@@ -1055,5 +1055,33 @@ class InfoClockState(unittest.TestCase):
         self.assertNotIn("NOT SET", text)
 
 
+class PlainMessages(unittest.TestCase):
+    def test_reason_not_nested(self):
+        m = cli.unreachable_message("AA", L.LinkError("no answer within 20 s"))
+        self.assertEqual(m, "could not reach the tag AA (no answer within 20 s). Move closer and try again.")
+
+    def test_bleak_style_args_use_first_text(self):
+        class BleakLike(Exception):
+            pass
+        m = cli.unreachable_message("AA", BleakLike("Bluetooth radio is not powered on. Turn on Bluetooth and try again.", 3))
+        self.assertIn("(Bluetooth radio is not powered on; turn on Bluetooth and try again)", m)
+        self.assertNotIn("((", m)
+
+    def test_empty_timeout_has_a_reason(self):
+        m = cli.unreachable_message("AA", asyncio.TimeoutError())
+        self.assertIn("(no answer in time)", m)
+
+    def test_version_shows_build(self):
+        import proxtool
+        old = proxtool.BUILD
+        try:
+            proxtool.BUILD = "abc1234"
+            self.assertEqual(cli.version_text(), "proxtool 0.5.0 (build abc1234)")
+            proxtool.BUILD = ""
+            self.assertEqual(cli.version_text(), "proxtool 0.5.0")
+        finally:
+            proxtool.BUILD = old
+
+
 if __name__ == "__main__":
     unittest.main()
