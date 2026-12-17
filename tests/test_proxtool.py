@@ -805,3 +805,112 @@ class LoggerOnly(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FlakyTransport(L.Transport):
+    """connect() raises LinkError `failures` times, then hands out the link."""
+
+    def __init__(self, link, failures):
+        self.link, self.failures, self.attempts = link, failures, 0
+
+    async def connect(self, address, timeout=20.0):
+        self.attempts += 1
+        if self.attempts <= self.failures:
+            raise L.LinkError("connection closed (reason 0x1008)", 0x1008)
+        return self.link
+
+
+class DroppingLink(FakeLink):
+    """The write goes out (and is counted), then the link drops."""
+
+    async def write(self, uuid, data, response=True):
+        await super().write(uuid, data, response)
+        raise L.LinkError("connection closed (reason 0x1008)", 0x1008)
+
+
+class ConnectRetry(unittest.TestCase):
+    def setUp(self):
+        old = tag.CONNECT_RETRY_PAUSE_S
+        tag.CONNECT_RETRY_PAUSE_S = 0
+        self.addCleanup(setattr, tag, "CONNECT_RETRY_PAUSE_S", old)
+
+    def test_one_failure_then_success(self):
+        link = FakeLink("02.03.00", [])
+        tr = FlakyTransport(link, 1)
+
+        async def go():
+            async with tag.Tag("AA:BB:CC:DD:EE:FF", tr) as t:
+                return await t.firmware()
+        self.assertEqual(asyncio.run(go()), "02.03.00")
+        self.assertEqual(tr.attempts, 2)
+
+    def test_two_failures_raise(self):
+        tr = FlakyTransport(FakeLink("02.03.00", []), 2)
+
+        async def go():
+            async with tag.Tag("AA:BB:CC:DD:EE:FF", tr):
+                pass
+        with self.assertRaises(L.LinkError):
+            asyncio.run(go())
+        self.assertEqual(tr.attempts, 2)
+
+    def test_link_error_after_write_is_not_retried(self):
+        link = DroppingLink("02.02.01", [])
+        tr = FlakyTransport(link, 0)
+
+        async def go():
+            async with tag.Tag("AA:BB:CC:DD:EE:FF", tr) as t:
+                await t.release(500)
+        with self.assertRaises(L.LinkError):
+            asyncio.run(go())
+        self.assertEqual(tr.attempts, 1)
+        self.assertEqual(len(link.writes), 1)       # the RELEASE write went out exactly once
+
+
+def run_cli(fn, args, link, failures=2):
+    old = L._current
+    L.use(FlakyTransport(link, failures))
+    old_pause = tag.CONNECT_RETRY_PAUSE_S
+    tag.CONNECT_RETRY_PAUSE_S = 0
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                fn(args)
+                code = 0
+            except SystemExit as e:
+                code = e.code
+    finally:
+        L._current = old
+        tag.CONNECT_RETRY_PAUSE_S = old_pause
+    return code, out.getvalue() + err.getvalue()
+
+
+class Unreachable(unittest.TestCase):
+    ADDR = "AA:BB:CC:DD:EE:FF"
+
+    def test_info_plain_message_exit_2(self):
+        code, text = run_cli(cli.cmd_info, argparse.Namespace(address=self.ADDR), FakeLink("02.03.00", []))
+        self.assertEqual(code, 2)
+        self.assertNotIn("Traceback", text)
+        self.assertIn(f"could not reach the tag {self.ADDR} (connection closed (reason 0x1008)). "
+                      "Move closer and try again.", text)
+        self.assertEqual(len(text.strip().splitlines()), 1)
+
+    def test_release_link_lost_before_write_says_nothing_fired(self):
+        code, text = run_cli(cli.cmd_release, argparse.Namespace(address=self.ADDR, ms=500, yes=True),
+                             FakeLink("02.03.00", []))
+        self.assertEqual(code, 2)
+        self.assertNotIn("Traceback", text)
+        self.assertNotIn("outcome unknown", text)
+        self.assertIn("could not reach the tag", text)
+
+    def test_release_link_lost_after_write_keeps_outcome_unknown(self):
+        link = DroppingLink("02.02.01", [])
+        code, text = run_cli(cli.cmd_release, argparse.Namespace(address=self.ADDR, ms=500, yes=True),
+                             link, failures=0)
+        self.assertEqual(code, 2)
+        self.assertNotIn("Traceback", text)
+        self.assertIn("outcome unknown", text)
+        self.assertIn("RELEASE marker", text)
+        self.assertEqual(len(link.writes), 1)

@@ -20,6 +20,7 @@ are handled too, with what that firmware offers:
 from __future__ import annotations
 
 import datetime as dt
+import asyncio
 import re
 import struct
 import time
@@ -28,6 +29,7 @@ from typing import Callable, List, Optional, Tuple
 from . import link as L
 from . import protocol as P
 
+CONNECT_RETRY_PAUSE_S = 1.0                 # before the one retry of a failed connection
 LEGACY_SEQ = -1
 LEGACY_MAX_READS = 5000                     # a 01.02.x tag holds at most a few hundred
 
@@ -79,7 +81,17 @@ class Tag:
         self._legacy: Optional[bool] = None
 
     async def __aenter__(self) -> "Tag":
-        self.link = await self.transport.connect(self.address, self.timeout)
+        # Connection establishment (connect plus service discovery) is retried ONCE
+        # after a link error: a tag with a weak cell can drop a link while it is
+        # being set up. This is the only retry in proxtool, and it must stay here:
+        # no command has been written yet, so repeating the attempt cannot repeat
+        # an effect. Never retry anything after a write has started (RELEASE,
+        # ARM_RELEASE, LOGACK, DFU steps): a retried RELEASE could fire twice.
+        try:
+            self.link = await self.transport.connect(self.address, self.timeout)
+        except L.LinkError:
+            await asyncio.sleep(CONNECT_RETRY_PAUSE_S)
+            self.link = await self.transport.connect(self.address, self.timeout)
         return self
 
     async def __aexit__(self, *exc) -> None:

@@ -56,6 +56,31 @@ def read_csv(path: str) -> List[P.Record]:
     return legacy + [uniq[k] for k in sorted(uniq)]
 
 
+def unreachable_message(address: str, err) -> str:
+    return f"could not reach the tag {address} ({err}). Move closer and try again."
+
+
+def _tag_errors():
+    from . import dfu, link as L
+    return (L.LinkError, dfu.TagNotHeard)
+
+
+def reachable(fn):
+    """A command that connects to a tag: a lost or missing link is one plain line
+    on stderr and exit code 2, no traceback."""
+    import functools
+
+    @functools.wraps(fn)
+    def wrapper(a):
+        try:
+            return fn(a)
+        except _tag_errors() as e:
+            addr = getattr(a, "address", None) or " ".join(getattr(a, "tags", None) or []) or "the tag"
+            print(unreachable_message(addr, e), file=sys.stderr)
+            sys.exit(2)
+    return wrapper
+
+
 # ---- commands ------------------------------------------------------------------
 
 def cmd_scan(a) -> None:
@@ -86,6 +111,7 @@ def cmd_monitor(a) -> None:
     asyncio.run(ble.scan(a.seconds, show))
 
 
+@reachable
 def cmd_info(a) -> None:
     from . import ble
 
@@ -110,6 +136,7 @@ def cmd_info(a) -> None:
         print(f"  {k:24} {P.reset_cause_text(v) if k == 'reset_cause' else v}")
 
 
+@reachable
 def cmd_settime(a) -> None:
     from . import ble
 
@@ -120,6 +147,7 @@ def cmd_settime(a) -> None:
     print(f"clock set to {iso(tt)} UTC")
 
 
+@reachable
 def cmd_getcfg(a) -> None:
     from . import ble
 
@@ -130,6 +158,7 @@ def cmd_getcfg(a) -> None:
         print(f"{k:24} {v}")
 
 
+@reachable
 def cmd_setcfg(a) -> None:
     from . import ble
     reg = P.REG_BY_NAME.get(a.register)
@@ -174,6 +203,7 @@ def download_one(address: str, outdir: str, ack: bool = True) -> str:
     return path
 
 
+@reachable
 def cmd_download(a) -> None:
     download_one(a.address, a.out, ack=not a.no_ack)
 
@@ -183,12 +213,26 @@ def cmd_release(a) -> None:
     if not a.yes:
         sys.exit("RELEASE fires the drop-off output. Repeat with --yes to do it.")
 
+    held = {}
+
     async def run():
         async with ble.Tag(a.address) as t:
+            held["tag"] = t
             return await t.release(a.ms)
-    print("pulse started" if asyncio.run(run()) else "REFUSED (0 ms, a pulse running, or no ARM)")
+    try:
+        ok = asyncio.run(run())
+    except _tag_errors() as e:
+        if held.get("tag") is not None and held["tag"].release_written:
+            print(f"{a.address}: release outcome unknown ({e}). The link failed after RELEASE was sent, "
+                  "so the pulse may have fired. Download the tag and look for the RELEASE marker in its "
+                  "log: that is the evidence.", file=sys.stderr)
+        else:
+            print(unreachable_message(a.address, e) + " Nothing was sent; nothing fired.", file=sys.stderr)
+        sys.exit(2)
+    print("pulse started" if ok else "REFUSED (0 ms, a pulse running, or no ARM)")
 
 
+@reachable
 def cmd_update(a) -> None:
     from . import dfu
     with open(a.file, "rb") as f:
@@ -310,6 +354,7 @@ def _calib_time_step(path: str, session: dict, distance: float, note: str, step_
     print("  done")
 
 
+@reachable
 def cmd_calibrate_start(a) -> None:
     """Set both tags up for calibration, then mark the distances as you go."""
     from . import calibrate as C
@@ -394,6 +439,7 @@ def cmd_calibrate_step(a) -> None:
     _calib_time_step(a.session, session, a.distance, a.note or "", a.step_s)
 
 
+@reachable
 def cmd_calibrate_finish(a) -> None:
     from . import calibrate as C
     from .tag import Tag
@@ -484,6 +530,7 @@ async def _read_tag(t) -> list:
     return [time.time(), tag_time, st["boot_count"], st["uptime_s"]]
 
 
+@reachable
 def cmd_bench_start(a) -> None:
     from . import ble
     sim, wall = _find_sim(a.seconds)

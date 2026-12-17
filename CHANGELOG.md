@@ -10,6 +10,8 @@ Works with tag firmware 02.03.00 and the VT04 add-on.
 - NCP dongle: Bluetooth stack 11 only. Reflash the dongle with the NCP image (see NCP-README).
 - Settings: firmware 02.03.00 is Logger only (proximity mode 1). Off stays available, with its wake warning, for older firmware.
 - Update: after the firmware is sent, proxtool listens up to 75 s for the restarted tag (was 30 s). An add-on on 02.03.00 restarts in standby and advertises only when its host starts it or after 30 s without a host.
+- USB adapter (NCP): connections use a 5 s supervision timeout (was 1 s), and a connection that fails while it is set up is tried once more after 1 s. A tag with a weak cell that pauses for a few seconds no longer drops the link. Nothing is ever retried once a command was sent.
+- A tag that cannot be reached gives one plain line ("could not reach the tag ... Move closer and try again.") and exit code 2, instead of a traceback.
 - Window: the Release dialog no longer fails to open on Linux/X11 ("grab failed: window not viewable").
 
 ## 0.4.0

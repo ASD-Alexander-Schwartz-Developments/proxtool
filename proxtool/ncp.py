@@ -118,6 +118,20 @@ PROC_TIMEOUT_S = 10.0
 DISCOVER_OBSERVATION = 2                    # report every advertiser, connectable or not
 PHY_1M = 1
 
+# Connection parameters the adapter proposes for every connection it opens.
+# Bench evidence, 2026-12-17, WSTK NCP on Bluetooth stack 11.1.2: a tag with a
+# weak cell (firmware 01.01.21) stops answering for 0.6 to 5 s at random points
+# in a connection, then resumes. The stack's default supervision timeout is 1 s
+# (100 x 10 ms), so every pause over 1 s dropped the link (reason 0x1008) and
+# every `info` attempt failed. With a 5 s timeout, 2 of 3 full sessions completed.
+# Units: interval 1.25 ms (24-40 = 30-50 ms), timeout 10 ms (500 = 5 s), CE length 0.625 ms.
+CONN_MIN_INTERVAL = 24
+CONN_MAX_INTERVAL = 40
+CONN_LATENCY = 0
+CONN_SUPERVISION_TIMEOUT = 500
+CONN_MIN_CE_LENGTH = 0
+CONN_MAX_CE_LENGTH = 65535
+
 
 def candidate_ports() -> List[tuple]:
     """(port, description) of serial ports that look like a Silicon Labs adapter."""
@@ -366,6 +380,16 @@ class NcpTransport(L.Transport):
         if self.stack_version != host:
             log.info("NCP stack %s, BGAPI definition %s", self.stack_version, host)
         self.call(lambda: self.lib.bt.gatt.set_max_mtu(247))
+        # Supervision timeout: see CONN_* above. Only the USB adapter can set it:
+        # the computer's own Bluetooth (ble.py, bleak) gives Windows no control over
+        # the supervision timeout, so there it stays what the operating system picks.
+        try:
+            self.call(lambda: self.lib.bt.connection.set_default_parameters(
+                CONN_MIN_INTERVAL, CONN_MAX_INTERVAL, CONN_LATENCY, CONN_SUPERVISION_TIMEOUT,
+                CONN_MIN_CE_LENGTH, CONN_MAX_CE_LENGTH))
+        except Exception as e:                      # never fail the open over this
+            log.warning("could not set the default connection parameters (%s); "
+                        "the stack's 1 s supervision timeout stays", e)
 
     async def _boot(self):
         """Open the port, reset the adapter, wait for its boot event (None if silent)."""

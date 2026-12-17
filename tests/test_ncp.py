@@ -90,6 +90,7 @@ class FakeLib:
         self.tag = tag
         self.event_handler = None
         self.connected = False
+        self.default_params = []
         me = self
         uuid = {u: L.uuid_to_le(u) for u in tag.chars()}
         handles = tag.chars()
@@ -150,7 +151,8 @@ class FakeLib:
                                  write_characteristic_value=write,
                                  write_characteristic_value_without_response=lambda c, h, d: None),
             scanner=SimpleNamespace(start=lambda phy, mode: adv(), stop=lambda: None),
-            connection=SimpleNamespace(open=open_, close=close),
+            connection=SimpleNamespace(open=open_, close=close,
+                                       set_default_parameters=lambda *a: me.default_params.append(a)),
         )
         self.__version__ = "9.0.0"
 
@@ -185,6 +187,24 @@ class Ncp(unittest.TestCase):
     def test_uuid(self):
         self.assertEqual(L.uuid_from_le(L.uuid_to_le(P.DATACP_UUID)), P.DATACP_UUID)
         self.assertEqual(L.uuid_from_le(b"\x26\x2a"), "00002a26-0000-1000-8000-00805f9b34fb")
+
+    def test_default_connection_parameters_on_open(self):
+        lib = FakeLib(FakeTag("02.00.01", []))
+        t = ncp.NcpTransport(lib=lib)
+        run(t.scan(0.1))
+        # (min_interval, max_interval, latency, timeout, min_ce, max_ce): 5 s supervision timeout
+        self.assertEqual(lib.default_params, [(24, 40, 0, 500, 0, 65535)])
+
+    def test_default_parameters_failure_does_not_fail_open(self):
+        lib = FakeLib(FakeTag("02.00.01", []))
+
+        def boom(*a):
+            raise RuntimeError("adapter said no")
+        lib.bt.connection.set_default_parameters = boom
+        t = ncp.NcpTransport(lib=lib)
+        with self.assertLogs("proxtool.ncp", "WARNING"):
+            seen = run(t.scan(0.3))
+        self.assertIn(TAG, seen)
 
     def test_scan(self):
         t = ncp.NcpTransport(lib=FakeLib(FakeTag("02.00.01", [])))
